@@ -300,7 +300,13 @@ agoraRouter.post("/api/agora/self-test/token", async (req, res) => {
     const rtcToken = RtcTokenBuilder.buildTokenWithUserAccount(
       appId, appCertificate, channel, user.id, RtcRole.PUBLISHER, 15 * 60, 15 * 60,
     );
-    res.json({ appId, channel, uid: user.id, rtcToken });
+    // Second token with a numeric uid so the app can tell whether the
+    // user-account join path is what fails on a given phone.
+    const numericUid = 100000 + Math.floor(Math.random() * 2_000_000_000);
+    const numericRtcToken = RtcTokenBuilder.buildTokenWithUid(
+      appId, appCertificate, channel, numericUid, RtcRole.PUBLISHER, 15 * 60, 15 * 60,
+    );
+    res.json({ appId, channel, uid: user.id, rtcToken, numericUid, numericRtcToken });
   } catch (error: any) {
     console.error("[Agora] self-test token error:", error?.message || error);
     res.status(500).json({ error: "Could not issue self-test token" });

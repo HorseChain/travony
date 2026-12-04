@@ -62,6 +62,7 @@ export default function BroadcastSelfTestScreen() {
       maxBitrateKbps: 0,
       errors: [] as number[],
       reconnecting: false,
+      trace: [] as string[],
     };
     let engine: any = null;
 
@@ -103,7 +104,9 @@ export default function BroadcastSelfTestScreen() {
         throw new Error("init_failed");
       }
       engine.registerEventHandler({
-        onJoinChannelSuccess: () => { state.joined = true; state.joinCount++; },
+        onJoinChannelSuccess: () => { state.joined = true; state.joinCount++; state.trace.push("joined"); },
+        onLocalUserRegistered: (uid: number, account: string) => { state.trace.push(`registered uid=${uid}`); },
+        onLeaveChannel: () => { state.trace.push("left"); },
         onFirstLocalVideoFramePublished: (_c: any, el: number) => {
           state.firstFrameCount++;
           if (state.firstFrameMs === null) state.firstFrameMs = Date.now() - joinCalledAt;
@@ -116,8 +119,11 @@ export default function BroadcastSelfTestScreen() {
           const b = Number(stats?.txVideoKBitRate ?? 0);
           if (b > state.maxBitrateKbps) state.maxBitrateKbps = b;
         },
-        onError: (err: number, msg: string) => { state.errors.push(err); console.log("[SelfTest] error", err, msg); },
-        onConnectionStateChanged: (_c: any, s: number) => { state.reconnecting = s === 4; },
+        onError: (err: number, msg: string) => { state.errors.push(err); state.trace.push(`error=${err}`); console.log("[SelfTest] error", err, msg); },
+        onConnectionStateChanged: (_c: any, s: number, reason: number) => {
+          state.reconnecting = s === 4;
+          state.trace.push(`conn=${s}/reason=${reason}`);
+        },
       });
       engine.setClientRole(ClientRoleType?.ClientRoleBroadcaster ?? 1);
       const ev = engine.enableVideo();
@@ -127,24 +133,61 @@ export default function BroadcastSelfTestScreen() {
         throw new Error("enable_failed");
       }
 
+      let useNumeric = false;
       const join = () => {
         joinCalledAt = Date.now();
         state.joined = false;
-        return engine.joinChannelWithUserAccount(tok.rtcToken, tok.channel, tok.uid, {
+        const opts = {
           clientRoleType: ClientRoleType?.ClientRoleBroadcaster ?? 1,
           publishCameraTrack: true,
           publishMicrophoneTrack: true,
           autoSubscribeAudio: false,
           autoSubscribeVideo: false,
-        });
+        };
+        return useNumeric
+          ? engine.joinChannel(tok.numericRtcToken, tok.channel, tok.numericUid, opts)
+          : engine.joinChannelWithUserAccount(tok.rtcToken, tok.channel, tok.uid, opts);
+      };
+      const waitJoined = async (ms: number) => {
+        const t0 = Date.now();
+        while (!state.joined && Date.now() - t0 < ms && !cancelledRef.current) await sleep(200);
+        return state.joined;
       };
 
       // 3. Publish + time to first frame.
       setStatus("Publishing camera + mic…");
-      const jr = join();
+      let jr = join();
       if (typeof jr === "number" && jr < 0) {
-        add({ name: "Join + publish", pass: false, detail: `joinChannel returned ${jr}`, code: jr });
+        add({ name: "Join (user-account token)", pass: false, detail: `joinChannelWithUserAccount returned ${jr}`, code: jr });
         throw new Error("join_failed");
+      }
+      const joinedUA = await waitJoined(12_000);
+      add({
+        name: "Join (user-account token)",
+        pass: joinedUA,
+        detail: joinedUA ? "joined" : `not joined in 12s. Events: ${state.trace.join(", ") || "none"}`,
+        code: joinedUA ? undefined : "no_join_event",
+      });
+      if (!joinedUA) {
+        // Same channel, numeric uid. If this works, only the user-account path is broken.
+        setStatus("Retrying with numeric uid…");
+        try { engine.leaveChannel(); } catch {}
+        await sleep(1000);
+        state.trace.push("--numeric--");
+        useNumeric = true;
+        jr = join();
+        if (typeof jr === "number" && jr < 0) {
+          add({ name: "Join (numeric uid token)", pass: false, detail: `joinChannel returned ${jr}`, code: jr });
+          throw new Error("join_failed");
+        }
+        const joinedNum = await waitJoined(12_000);
+        add({
+          name: "Join (numeric uid token)",
+          pass: joinedNum,
+          detail: joinedNum ? "joined (only the user-account join is broken)" : `not joined in 12s. Events: ${state.trace.join(", ") || "none"}`,
+          code: joinedNum ? undefined : "no_join_event",
+        });
+        if (!joinedNum) throw new Error("join_failed");
       }
       while (state.firstFrameMs === null && Date.now() - joinCalledAt < FIRST_FRAME_TIMEOUT_MS && !cancelledRef.current) {
         await sleep(200);
