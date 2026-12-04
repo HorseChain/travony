@@ -3,7 +3,7 @@
     "name": "T Driver",
     "slug": "trav-ride",
     "owner": "travoney_1",
-    "version": "6.6.11",
+    "version": "6.6.12",
     "orientation": "portrait",
     "icon": "./assets/images/icon-driver.png",
     "scheme": "travony-driver",
@@ -26,10 +26,7 @@
     "android": {
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_CAMERA",
-        "android.permission.FOREGROUND_SERVICE_MICROPHONE"
+        "android.permission.RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#1A1A1A",
@@ -40,7 +37,7 @@
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "package": "com.travony.driver",
-      "versionCode": 100,
+      "versionCode": 101,
       "intentFilters": [
         {
           "action": "VIEW",
@@ -61,7 +58,10 @@
         }
       },
       "blockedPermissions": [
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "android.permission.FOREGROUND_SERVICE_CAMERA",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
     },
     "web": {
