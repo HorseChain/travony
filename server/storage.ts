@@ -129,7 +129,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createDriver(data: Partial<Driver>): Promise<Driver> {
-    const [driver] = await db.insert(drivers).values(data as any).returning();
+    // Owner decision (Dec 2026): every signed-in driver is approved automatically,
+    // with no vehicle-verification gate. rejected/suspended are still honoured.
+    const status = !data.status || data.status === "pending" ? "approved" : data.status;
+    const [driver] = await db.insert(drivers).values({ ...data, status } as any).returning();
     return driver;
   }
 

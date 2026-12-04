@@ -4714,22 +4714,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         driverStatus = "approved";
       }
 
-      // Integrity mirror: if this vehicle just LOST verified status (manual
-      // identity edit or a failed re-scan) and the driver has no other verified
-      // vehicle, the driver drops back to pending — activation can't outlive
-      // the verification that granted it.
-      const wasVerified = previousVerificationStatus === "ai_verified" || previousVerificationStatus === "admin_verified";
-      const lostVerification = wasVerified && verificationStatus === "pending";
-      if (lostVerification && driver.status === "approved") {
-        const allVehicles = await storage.getDriverVehicles(driver.id);
-        const hasOtherVerified = allVehicles.some(
-          (v) => v.id !== vehicle!.id && (v.verificationStatus === "ai_verified" || v.verificationStatus === "admin_verified"),
-        );
-        if (!hasOtherVerified) {
-          await storage.updateDriver(driver.id, { status: "pending" });
-          driverStatus = "pending";
-        }
-      }
+      // Drivers are auto-approved (owner decision), so losing vehicle verification
+      // no longer drops a driver back to pending.
 
       res.json({ 
         ...vehicle, 
@@ -8752,6 +8738,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   startAutopilotEngine();
   app.use(funnelRouter);
   app.use(tvRouter);
+  // Owner decision: all drivers are auto-approved. Approve existing pending ones
+  // (rejected/suspended are left alone). Idempotent.
+  db.execute(sql`UPDATE drivers SET status = 'approved', updated_at = now() WHERE status = 'pending'`)
+    .then((r: any) => console.log(`[drivers] auto-approved ${r.rowCount ?? 0} pending driver(s)`))
+    .catch((e: any) => console.error("[drivers] auto-approve failed:", e?.message || e));
   cleanupStaleOnlineFlags().catch((e) => console.error("[presence] startup cleanup failed:", e?.message || e));
   startTvDirector();
   app.use(demandForecastRouter);

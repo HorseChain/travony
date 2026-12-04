@@ -28,6 +28,8 @@ export interface StreamTokenBundle {
   rtcToken: string;
   rtmToken: string;
   serverUid: string;
+  numericUid?: number;
+  numericRtcToken?: string;
 }
 
 type Listener = (event: StreamEvent) => void;

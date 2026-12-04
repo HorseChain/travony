@@ -267,10 +267,23 @@ agoraRouter.post("/api/agora/token", async (req, res) => {
     );
     const rtmToken = RtmTokenBuilder.buildToken(appId, appCertificate, user.id, TOKEN_TTL_SECONDS);
 
+    // Publishers also get a numeric-uid token as a fallback join path for phones
+    // where the user-account join never completes.
+    let numericUid: number | undefined;
+    let numericRtcToken: string | undefined;
+    if (role === "publisher") {
+      numericUid = 100000 + Math.floor(Math.random() * 2_000_000_000);
+      numericRtcToken = RtcTokenBuilder.buildTokenWithUid(
+        appId, appCertificate, channel, numericUid, RtcRole.PUBLISHER, TOKEN_TTL_SECONDS, TOKEN_TTL_SECONDS,
+      );
+    }
+
     res.json({
       appId,
       channel,
       uid: user.id,
+      numericUid,
+      numericRtcToken,
       role,
       rtcToken,
       rtmToken,
@@ -625,7 +638,7 @@ agoraRouter.post("/api/agora/streams/:postId/diagnostic", async (req, res) => {
     const [post] = await db.select({ userId: ridePosts.userId })
       .from(ridePosts).where(eq(ridePosts.id, req.params.postId));
     if (!post || post.userId !== user.id) return res.status(404).json({ error: "Stream not found" });
-    const allowed = ["joining", "joined", "join_rejected", "rtc_error", "connection_failed", "camera_error", "init_failed", "ready_failed"];
+    const allowed = ["joining", "joined", "join_rejected", "rtc_error", "connection_failed", "camera_error", "init_failed", "ready_failed", "join_timeout", "joining_numeric"];
     const stage = String(req.body?.stage ?? "");
     if (!allowed.includes(stage)) return res.status(400).json({ error: "Invalid stage" });
     const code = Number(req.body?.code);

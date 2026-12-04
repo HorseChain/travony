@@ -308,12 +308,13 @@ export default function GoLiveScreen() {
     let nativeFailureCode: number | undefined;
     let nativeFailureStage = "init_failed";
     let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+    let joinFallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const attemptStartedAt = Date.now();
     trackFunnel("driver", "host_go_live_attempted", postRef.current?.id ?? null, {});
     const report = (stage: string, code?: number) => {
       const id = postRef.current?.id;
       if (!id) return;
-      if (stage !== "joining" && stage !== "joined") {
+      if (!["joining", "joined", "join_timeout", "joining_numeric"].includes(stage)) {
         trackFunnel("driver", "stream_failed", id, { error_code: code ?? stage, reason: stage });
       }
       apiRequest(`/api/agora/streams/${id}/diagnostic`, {
@@ -336,6 +337,7 @@ export default function GoLiveScreen() {
       const bail = (msg: string) => {
         if (terminal) return;
         terminal = true;
+        if (joinFallbackTimer) { clearTimeout(joinFallbackTimer); joinFallbackTimer = null; }
         setLiveError(msg);
         setPhase("preview");
         // Never release the native engine inside an Agora event callback. That
@@ -371,6 +373,7 @@ export default function GoLiveScreen() {
           if (terminal) return;
           report("joined");
           joined = true;
+          if (joinFallbackTimer) { clearTimeout(joinFallbackTimer); joinFallbackTimer = null; }
           if (!firstFrameEncoded) showConnectionStep("Waiting for camera video…");
           markReadyWhenVideoWorks();
         },
@@ -468,16 +471,43 @@ export default function GoLiveScreen() {
       engineRef.current = localEngine;
       report("joining");
       showConnectionStep("Joining video channel…");
+      const joinOptions = {
+        clientRoleType: ClientRoleType?.ClientRoleBroadcaster ?? 1,
+        publishCameraTrack: true,
+        publishMicrophoneTrack: true,
+      };
       const joinResult = localEngine.joinChannelWithUserAccount(
         tokens.rtcToken,
         tokens.channel,
         tokens.uid,
-        {
-          clientRoleType: ClientRoleType?.ClientRoleBroadcaster ?? 1,
-          publishCameraTrack: true,
-          publishMicrophoneTrack: true,
-        }
+        joinOptions
       );
+      // On some phones (seen on Android 17) the user-account join never answers:
+      // no joined event and no error. If nothing happens in 8s, leave and join
+      // again with a plain numeric id, which does not use the user-account service.
+      if (tokens.numericRtcToken && tokens.numericUid) {
+        joinFallbackTimer = setTimeout(() => {
+          joinFallbackTimer = null;
+          if (terminal || joined || engineRef.current !== localEngine) return;
+          report("join_timeout");
+          try { localEngine.leaveChannel(); } catch {}
+          setTimeout(() => {
+            if (terminal || joined || engineRef.current !== localEngine) return;
+            report("joining_numeric");
+            showConnectionStep("Joining video channel (retry)…");
+            let r: any;
+            try {
+              r = localEngine.joinChannel(tokens.numericRtcToken, tokens.channel, tokens.numericUid, joinOptions);
+            } catch (e) {
+              r = -1;
+            }
+            if (typeof r === "number" && r < 0) {
+              report("join_rejected", r);
+              bail(`Stream could not connect (${r}). Please try again.`);
+            }
+          }, 600);
+        }, 8000);
+      }
       // Agora can reject the join synchronously without firing onError or
       // onJoinChannelSuccess. Don't leave the driver waiting for the timeout.
       if (typeof joinResult === "number" && joinResult < 0) {
