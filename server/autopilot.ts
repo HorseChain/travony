@@ -19,10 +19,12 @@ import {
   rides,
   autopilotActions,
   autopilotPlayStats,
+  driverLeads,
 } from "@shared/schema";
 import { notifyUser } from "./notificationService";
 import { getGoHereNext } from "./openClawService";
 import { queueEmail } from "./email";
+import { sendSmsMessage, sendWhatsAppMessage } from "./twilioService";
 
 const CYCLE_MS = 5 * 60 * 1000;
 const ACTIVE_RIDE_STATUSES = ["pending", "accepted", "arriving", "started", "in_progress"] as const;
@@ -34,6 +36,8 @@ const PLAYS = {
   quiet_rider_reengage: { cooldownH: 24 * 30, cap: 5, resolveH: 24 * 7 },
   rider_pending_reassure: { cooldownH: 1, cap: 20, resolveH: 1 },
   daily_report: { cooldownH: 20, cap: 1, resolveH: 0 },
+  // Contacts driver leads via SMS, up to 5 per cycle (per-lead, not per-user).
+  driver_creator_recruit: { cooldownH: 0, cap: 5, resolveH: 24 * 14 },
 } as const;
 
 type PlayName = keyof typeof PLAYS;
@@ -337,8 +341,81 @@ async function playRiderPendingReassure(): Promise<number> {
   return sent;
 }
 
+// --- driver creator recruit play -------------------------------------------
+
+/** Contacts up to 5 pending driver leads per cycle via WhatsApp (SMS fallback). */
+async function playDriverCreatorRecruit(): Promise<number> {
+  if ((await throttleMultiplier("driver_creator_recruit")) === Infinity) return 0;
+
+  // Pick leads that are still pending and haven't been contacted in 48 h.
+  const now = new Date();
+  const cooloffCutoff = new Date(now.getTime() - 48 * 3_600_000);
+
+  // Eligible: pending (never contacted) OR contacted (eligible for retry after
+  // cooloff window). Both statuses respect the 48-hour cooldown and the 3-attempt
+  // cap so a lead is never messaged more than 3 times total.
+  const leads = await db
+    .select()
+    .from(driverLeads)
+    .where(
+      and(
+        dsql`${driverLeads.status} IN ('pending', 'contacted')`,
+        // Either never contacted, or last outreach was > 48 h ago
+        dsql`(${driverLeads.lastOutreachAt} IS NULL OR ${driverLeads.lastOutreachAt} < ${cooloffCutoff})`,
+        // Cap total attempts — avoid harassing a lead forever
+        dsql`${driverLeads.outreachCount} < 3`,
+      ),
+    )
+    .limit(5);
+
+  let sent = 0;
+  for (const lead of leads) {
+    try {
+      const greeting = lead.name ? `Hi ${lead.name.split(" ")[0]}` : "Hi there";
+      const message =
+        `${greeting}! Travony is looking for drivers — earn on your schedule and go live while you drive. Join us: https://travony.app/driver-signup`;
+
+      // Try WhatsApp first; fall back to SMS so the lead still gets contacted
+      // even when the WhatsApp sandbox/sender is not approved yet.
+      let channel = "whatsapp";
+      let result = await sendWhatsAppMessage(lead.phone, message);
+      if (!result.success) {
+        channel = "sms";
+        result = await sendSmsMessage(lead.phone, message);
+      }
+      if (!result.success) continue;
+
+      await db
+        .update(driverLeads)
+        .set({
+          outreachCount: dsql`${driverLeads.outreachCount} + 1`,
+          lastOutreachAt: now,
+          status: "contacted",
+          updatedAt: now,
+        })
+        .where(eq(driverLeads.id, lead.id));
+
+      await recordAction({
+        play: "driver_creator_recruit",
+        publicSummary: `Sent driver recruitment message to lead via ${channel}`,
+        detail: {
+          leadId: lead.id,
+          phone: lead.phone.slice(-4).padStart(lead.phone.length, "*"),
+          channel,
+        },
+      });
+      sent++;
+    } catch (err: any) {
+      console.error(`[autopilot] driver_creator_recruit failed for lead ${lead.id}: ${err.message}`);
+    }
+  }
+  return sent;
+}
+
 /** Once a day (21:00 Dubai): the Autopilot writes its own report and tells the admins. */
 async function playDailyReport(): Promise<number> {
+  if ((await throttleMultiplier("daily_report")) === Infinity) return 0;
+
   const dubaiHour = (new Date().getUTCHours() + 4) % 24;
   if (dubaiHour !== 21) return 0;
 
@@ -537,6 +614,7 @@ async function cycle(): Promise<void> {
     summary.driver_onboarding_nudge = await playDriverOnboardingNudge();
     summary.quiet_rider_reengage = await playQuietRiderReengage();
     summary.daily_report = await playDailyReport();
+    summary.driver_creator_recruit = await playDriverCreatorRecruit();
     await resolveOutcomes();
     lastCycleAt = new Date();
     lastCycleSummary = summary;

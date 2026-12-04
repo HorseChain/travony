@@ -33,6 +33,7 @@ import {
 import { and, eq, isNull, isNotNull, gte, desc, sql, inArray } from "drizzle-orm";
 import { getWriteUser, getAgoraViewerCount } from "./agoraStreaming";
 import { notifyUser } from "./notificationService";
+import { isPublishingConfirmed, offAirPayload } from "./tvState";
 
 export const tvRouter = Router();
 
@@ -288,7 +289,7 @@ export function startTvDirector(): void {
 tvRouter.get("/api/tv/now", async (_req, res) => {
   try {
     const current = await openFeature();
-    if (!current) return res.json({ live: false, featured: null });
+    if (!current) return res.json(offAirPayload());
 
     // Re-verify the post is actually still live (director runs on a 15s tick).
     const [post] = await db
@@ -300,11 +301,13 @@ tvRouter.get("/api/tv/now", async (_req, res) => {
         isLive: ridePosts.isLive,
         endedAt: ridePosts.endedAt,
         createdAt: ridePosts.createdAt,
+        hostLastSeenAt: ridePosts.hostLastSeenAt,
       })
       .from(ridePosts)
       .where(eq(ridePosts.id, current.postId));
-    if (!post || !post.isLive || post.endedAt) {
-      return res.json({ live: false, featured: null });
+    // live:true only when an unended stream has confirmed publishing within 30s.
+    if (!post || !isPublishingConfirmed(post)) {
+      return res.json(offAirPayload());
     }
 
     // Driver display: first name + vehicle summary. Coarse city only.
@@ -339,6 +342,7 @@ tvRouter.get("/api/tv/now", async (_req, res) => {
 
     res.json({
       live: true,
+      next_scheduled_session: null,
       featured: {
         postId: post.id,
         caption: post.caption,

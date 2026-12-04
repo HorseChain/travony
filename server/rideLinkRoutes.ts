@@ -818,7 +818,9 @@ function vStop(){
 }
 function vApply(d){
   var e=d.effect;
-  if(e&&e.type==="route"){
+  if(e&&e.type==="matches"){
+    vShowMatches(e);
+  }else if(e&&e.type==="route"){
     if(e.pickup){S.pickup=e.pickup;$("in-pickup").value=e.pickup.address}
     if(e.dest){S.dest=e.dest;$("in-dest").value=e.dest.address}
     updateQuoteBtn();
@@ -835,6 +837,45 @@ function vApply(d){
     a.onerror=function(){V.audio=null;vSet("idle","")};
     a.play().catch(function(){V.audio=null;vSet("idle",d.speech||"")});
   }else{vSet("idle",d.speech||"")}
+}
+function vShowMatches(e){
+  show("s-route");
+  if(e.pickup){S.pickup=e.pickup;$("in-pickup").value=e.pickup.address}
+  if(e.dest){S.dest=e.dest;$("in-dest").value=e.dest.address}
+  var isPickup=e.field==="pickup";
+  var sg=$(isPickup?"sg-pickup":"sg-dest");
+  var inp=$(isPickup?"in-pickup":"in-dest");
+  var places=Array.isArray(e.places)?e.places:[];
+  sg.innerHTML="";
+  places.forEach(function(p){
+    var row=document.createElement("div");row.textContent=p.address;
+    row.onclick=function(){
+      sg.classList.add("hidden");
+      inp.value=p.address;
+      if(isPickup){
+        S.pickup=p;
+        if(e.dest){S.dest=e.dest;$("in-dest").value=e.dest.address}
+        if(e.destQuery){
+          api("/api/ridelink/places?q="+encodeURIComponent(e.destQuery)+"&lat="+p.lat+"&lng="+p.lng).then(function(r){
+            if(!r.ok||!Array.isArray(r.body)||!r.body.length){vSet("idle","Choose or type your destination.");return}
+            if(r.body.length===1){
+              S.dest=r.body[0];$("in-dest").value=S.dest.address;updateQuoteBtn();getQuote();
+            }else{
+              vShowMatches({type:"matches",field:"dest",places:r.body,pickup:p});
+              vSet("idle","Choose the correct destination.");
+            }
+          });
+        }else if(S.dest){updateQuoteBtn();getQuote()}
+      }else{
+        S.dest=p;
+        if(e.pickup){S.pickup=e.pickup;$("in-pickup").value=e.pickup.address}
+        if(S.pickup){updateQuoteBtn();getQuote()}
+      }
+      updateQuoteBtn();
+    };
+    sg.appendChild(row);
+  });
+  if(places.length){sg.classList.remove("hidden")}
 }
 if(micOk()){
   $("btn-voice").classList.remove("hidden");

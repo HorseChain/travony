@@ -731,3 +731,403 @@ streamShareRouter.get("/watch/:token", (req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(html);
 });
+
+// ---------------------------------------------------------------------------
+// Creator broadcast public watch page — /live/:postId
+//
+// No ride token required. Any viewer with the link can watch. The page fetches
+// unauthenticated metadata from /api/agora/streams/public/:postId, then gets a
+// short-lived subscriber token from /api/agora/web-viewer-token, and joins the
+// Agora channel as audience. Safe to share on social media.
+// ---------------------------------------------------------------------------
+
+streamShareRouter.get("/live/:postId", (req, res) => {
+  const postId = req.params.postId;
+
+  // Strict UUID validation — reject anything that could break the inline script.
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!UUID_RE.test(postId)) {
+    return res.status(400).send("Invalid stream ID");
+  }
+
+  // HTML-safe serialization: JSON.stringify alone does not escape < so a crafted
+  // postId containing </script> could terminate the inline block. Replacing < with
+  // its Unicode escape eliminates the injection vector even if validation ever widens.
+  const safePostId = JSON.stringify(postId).replace(/</g, "\\u003c");
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Live — Travony</title>
+  <meta property="og:title" content="Watch live on Travony" />
+  <meta property="og:description" content="Tune in to a live broadcast — no sign-in required." />
+  <meta property="og:type" content="website" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #0d1117; color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #root { display: flex; flex-direction: column; width: 100%; height: 100%; }
+    #video-container {
+      position: relative; width: 100%; height: 100%;
+      background: #0d1117; display: none;
+    }
+    #remote-video { width: 100%; height: 100%; }
+    #remote-video video { width: 100%; height: 100%; object-fit: cover; }
+    #overlay {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      justify-content: space-between; pointer-events: none;
+    }
+    #top-bar {
+      padding: 20px 16px 32px;
+      display: flex; align-items: center; gap: 10px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.8) 0%, transparent 100%);
+      pointer-events: auto;
+    }
+    #host-avatar {
+      width: 38px; height: 38px; border-radius: 50%;
+      background: rgba(255,255,255,0.15); object-fit: cover; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; font-size: 18px;
+    }
+    #host-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+    .top-text { flex: 1; min-width: 0; }
+    #host-name {
+      font-size: 15px; font-weight: 700; color: #fff;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.9);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    #stream-label { font-size: 11px; color: rgba(255,255,255,0.6); margin-top: 2px; }
+    #live-badge {
+      background: #e53e3e; color: #fff; font-size: 10px; font-weight: 800;
+      padding: 3px 9px; border-radius: 4px; letter-spacing: 1.5px; flex-shrink: 0;
+    }
+    #viewer-count {
+      font-size: 12px; color: rgba(255,255,255,0.8);
+      display: flex; align-items: center; gap: 4px; flex-shrink: 0;
+    }
+    #viewer-count::before {
+      content: ""; display: inline-block;
+      width: 6px; height: 6px; border-radius: 50%; background: #00d4ff;
+    }
+    #bottom-bar {
+      padding: 16px 16px 28px;
+      display: flex; align-items: flex-end; justify-content: space-between;
+      background: linear-gradient(to top, rgba(0,0,0,0.8) 0%, transparent 100%);
+      pointer-events: auto;
+      gap: 10px;
+    }
+    #powered-by { font-size: 11px; font-weight: 800; color: #00d4ff; letter-spacing: 2px; flex-shrink: 0; }
+    #book-btn {
+      display: flex; align-items: center; gap: 8px;
+      background: #00d4ff; color: #000; border: none; cursor: pointer;
+      padding: 10px 18px; border-radius: 999px;
+      font-size: 13px; font-weight: 700; letter-spacing: 0.2px;
+      text-decoration: none; transition: opacity .15s;
+      white-space: nowrap;
+    }
+    #book-btn:hover { opacity: 0.85; }
+    #book-btn.hidden { display: none; }
+    #driver-stars { font-size: 11px; color: rgba(255,255,255,0.7); margin-top: 2px; }
+    #status {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 16px; text-align: center; padding: 32px;
+      background: #0d1117;
+    }
+    .spinner {
+      width: 44px; height: 44px;
+      border: 3px solid rgba(255,255,255,0.1); border-top-color: #00d4ff;
+      border-radius: 50%; animation: spin .75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #status-text { font-size: 15px; color: rgba(255,255,255,0.75); line-height: 1.5; }
+    #status-icon { font-size: 46px; }
+    .logo { font-size: 11px; font-weight: 800; color: #00d4ff; letter-spacing: 2px; margin-top: 4px; }
+    .sub  { font-size: 12px; color: rgba(255,255,255,0.4); margin-top: 4px; }
+    #app-cta {
+      margin-top: 16px; padding: 10px 22px; border-radius: 999px;
+      background: #00d4ff; color: #000; font-size: 13px; font-weight: 700;
+      text-decoration: none; display: inline-block;
+    }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div id="video-container">
+      <div id="remote-video"></div>
+      <div id="overlay">
+        <div id="top-bar">
+          <div id="host-avatar">🎥</div>
+          <div class="top-text">
+            <div id="host-name">Connecting…</div>
+            <div id="stream-label">Travony Live</div>
+          </div>
+          <span id="live-badge">LIVE</span>
+          <span id="viewer-count">0</span>
+        </div>
+        <div id="bottom-bar">
+          <div>
+            <a id="book-btn" class="hidden" href="#" target="_blank" rel="noopener">🚖 Book this driver</a>
+            <div id="driver-stars"></div>
+          </div>
+          <div id="powered-by">TRAVONY</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="status">
+      <div class="spinner" id="spinner"></div>
+      <div id="status-text">Connecting to live stream…</div>
+      <div class="logo">TRAVONY</div>
+      <div class="sub">No sign-in required</div>
+    </div>
+  </div>
+
+  <script src="https://download.agora.io/sdk/release/AgoraRTC_N.js"></script>
+  <script>
+    var POST_ID = ${safePostId};
+    var tokenData = null;
+    var agoraClient = null;
+    var metaPollTimer = null;
+    var viewerPollTimer = null;
+    var RECONNECT_GRACE_MS = 90000;
+    var reconnectTimer = null;
+
+    function showStatus(icon, text) {
+      document.getElementById("video-container").style.display = "none";
+      var s = document.getElementById("status");
+      s.style.display = "flex";
+      s.innerHTML =
+        (icon ? '<div id="status-icon">' + icon + "</div>" : '<div class="spinner"></div>') +
+        '<div id="status-text">' + text + "</div>" +
+        '<div class="logo">TRAVONY</div>' +
+        '<div class="sub">No sign-in required</div>' +
+        '<a class="app-cta" id="app-cta" href="https://travony.app" target="_blank" rel="noopener">Get the Travony app</a>';
+    }
+
+    function showVideo() {
+      document.getElementById("status").style.display = "none";
+      document.getElementById("video-container").style.display = "block";
+    }
+
+    function showEnded(reason) {
+      stopPolling();
+      cancelReconnectGrace();
+      showStatus("✅", reason || "The stream has ended — thanks for watching!");
+    }
+
+    function cancelReconnectGrace() {
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    }
+
+    function enterReconnecting(message) {
+      if (reconnectTimer) return;
+      showStatus(null, message || "Host reconnecting… hang tight.");
+      reconnectTimer = setTimeout(function () {
+        reconnectTimer = null;
+        showEnded("The live stream has ended.");
+      }, RECONNECT_GRACE_MS);
+    }
+
+    var currentDriverId = null;
+
+    function applyMeta(info) {
+      var nameEl = document.getElementById("host-name");
+      if (nameEl && info.hostName) nameEl.textContent = info.hostName;
+      if (info.hostAvatar) {
+        var avatarEl = document.getElementById("host-avatar");
+        if (avatarEl) {
+          var img = document.createElement("img");
+          img.alt = "";
+          img.src = info.hostAvatar;
+          avatarEl.textContent = "";
+          avatarEl.appendChild(img);
+        }
+      }
+      var vcEl = document.getElementById("viewer-count");
+      if (vcEl && info.viewerCount !== undefined) vcEl.textContent = info.viewerCount;
+
+      // Book this driver CTA — only shown when we know the driverId.
+      if (info.driverId && !currentDriverId) {
+        currentDriverId = info.driverId;
+        var btn = document.getElementById("book-btn");
+        if (btn) {
+          // Prefer deep-link into the rider app; fall back to the web landing
+          // page with the driver pre-selected so the viewer can download + book.
+          var deepLink = "travony-rider://book?driverId=" + encodeURIComponent(info.driverId);
+          var webFallback = "/book?driverId=" + encodeURIComponent(info.driverId);
+          btn.href = deepLink;
+          // If the app scheme doesn't open within 1.5s the device probably
+          // doesn't have the app — fall through to the web landing page.
+          btn.addEventListener("click", function(e) {
+            e.preventDefault();
+            var fallbackTimer = setTimeout(function() {
+              window.location.href = webFallback;
+            }, 1500);
+            window.addEventListener("blur", function onBlur() {
+              clearTimeout(fallbackTimer);
+              window.removeEventListener("blur", onBlur);
+            });
+            window.location.href = deepLink;
+          });
+          btn.classList.remove("hidden");
+        }
+        if (info.driverRating) {
+          var starsEl = document.getElementById("driver-stars");
+          if (starsEl) {
+            var stars = Math.round(info.driverRating * 10) / 10;
+            starsEl.textContent = "★ " + stars.toFixed(1) + " · tap to book";
+          }
+        }
+      }
+    }
+
+    function stopPolling() {
+      if (metaPollTimer)   { clearInterval(metaPollTimer);   metaPollTimer   = null; }
+      if (viewerPollTimer) { clearInterval(viewerPollTimer); viewerPollTimer = null; }
+    }
+
+    async function pollMetaOnce() {
+      try {
+        var r = await fetch("/api/agora/streams/public/" + POST_ID);
+        if (r.status === 404) { showEnded("Stream not found."); return; }
+        if (!r.ok) return;
+        var info = await r.json();
+        if (!info.isLive) { showEnded("The live stream has ended."); if (agoraClient) agoraClient.leave().catch(function(){}); return; }
+        applyMeta(info);
+      } catch (e) {}
+    }
+
+    function startPolling() {
+      if (metaPollTimer) return;
+      pollMetaOnce();
+      metaPollTimer = setInterval(pollMetaOnce, 10000);
+    }
+
+    async function main() {
+      if (!POST_ID) { showStatus("🔗", "Invalid stream link."); return; }
+
+      // 1. Fetch stream metadata
+      var meta;
+      try {
+        var r1 = await fetch("/api/agora/streams/public/" + POST_ID);
+        if (r1.status === 404) { showStatus("🔗", "This stream link does not exist."); return; }
+        if (!r1.ok) { showStatus("📡", "Could not load stream information."); return; }
+        meta = await r1.json();
+      } catch (e) {
+        showStatus("📡", "Could not connect. Please check your connection.");
+        return;
+      }
+
+      if (!meta.isLive) {
+        showEnded(meta.endedAt ? "This stream has ended." : "Stream is not live yet. Check back soon!");
+        return;
+      }
+
+      applyMeta(meta);
+
+      // 2. Fetch Agora subscriber token
+      try {
+        var r2 = await fetch("/api/agora/web-viewer-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ postId: POST_ID }),
+        });
+        if (!r2.ok) {
+          var err = await r2.json().catch(function(){ return {}; });
+          showStatus("📡", err.error || "Stream is not available right now.");
+          return;
+        }
+        tokenData = await r2.json();
+      } catch (e) {
+        showStatus("📡", "Could not connect to stream. Please try again.");
+        return;
+      }
+
+      // 3. Join Agora as audience
+      agoraClient = AgoraRTC.createClient({ mode: "live", codec: "vp8" });
+      agoraClient.setClientRole("audience");
+      AgoraRTC.setLogLevel(4);
+
+      agoraClient.on("user-published", async function(user, mediaType) {
+        await agoraClient.subscribe(user, mediaType);
+        if (mediaType === "video") {
+          cancelReconnectGrace();
+          showVideo();
+          user.videoTrack.play("remote-video");
+        }
+        if (mediaType === "audio") {
+          user.audioTrack && user.audioTrack.play();
+        }
+      });
+
+      agoraClient.on("user-unpublished", function(_user, mediaType) {
+        if (mediaType === "video") enterReconnecting("Host reconnecting… hang tight.");
+      });
+
+      agoraClient.on("user-left", function() {
+        enterReconnecting("Host reconnecting… hang tight.");
+      });
+
+      // Auto-renew subscriber token before it expires (15-min TTL).
+      agoraClient.on("token-privilege-will-expire", async function() {
+        try {
+          var rr = await fetch("/api/agora/web-viewer-token", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ postId: POST_ID }),
+          });
+          if (!rr.ok) return;
+          var rd = await rr.json();
+          await agoraClient.renewToken(rd.rtcToken);
+        } catch(e) {}
+      });
+
+      agoraClient.on("connection-state-change", async function(cur) {
+        if (cur === "RECONNECTING") {
+          enterReconnecting("Connection lost — reconnecting…");
+        } else if (cur === "CONNECTED") {
+          cancelReconnectGrace();
+          // Re-subscribe to any users who were already publishing before the
+          // viewer-side network drop. The host did not leave/rejoin, so
+          // user-published will not fire again — we must restore manually.
+          try {
+            var remotes = agoraClient.remoteUsers;
+            for (var ru of remotes) {
+              if (ru.hasVideo) {
+                await agoraClient.subscribe(ru, "video");
+                showVideo();
+                ru.videoTrack.play("remote-video");
+              }
+              if (ru.hasAudio) {
+                await agoraClient.subscribe(ru, "audio");
+                ru.audioTrack && ru.audioTrack.play();
+              }
+            }
+          } catch(e) {}
+        }
+      });
+
+      startPolling();
+
+      try {
+        await agoraClient.join(tokenData.appId, tokenData.channel, tokenData.rtcToken, tokenData.uid);
+      } catch (e) {
+        showStatus("📡", "Could not join stream. It may have already ended.");
+      }
+    }
+
+    main();
+  </script>
+</body>
+</html>`;
+
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(html);
+});

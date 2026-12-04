@@ -1,6 +1,6 @@
 import React, { useEffect, useCallback } from "react";
 import { StyleSheet, View } from "react-native";
-import { NavigationContainer, DefaultTheme, DarkTheme } from "@react-navigation/native";
+import { NavigationContainer, DefaultTheme, DarkTheme, LinkingOptions } from "@react-navigation/native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -29,6 +29,28 @@ try {
 
 SplashScreen.preventAutoHideAsync();
 
+// Deep-link config: travony-rider://book?driverId=<id> → MapHome booking screen.
+// The navigator hierarchy: RootStack → Main (tabs) → HomeTab (stack) → MapHome.
+const linking: LinkingOptions<any> = {
+  prefixes: ["travony-rider://"],
+  config: {
+    screens: {
+      Main: {
+        screens: {
+          HomeTab: {
+            screens: {
+              MapHome: {
+                path: "book",
+                parse: { driverId: (id: string) => id },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
 function ThemedNavigation() {
   const { theme, isDark } = useTheme();
   const base = isDark ? DarkTheme : DefaultTheme;
@@ -45,7 +67,7 @@ function ThemedNavigation() {
   };
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer theme={navTheme} linking={linking}>
       <RootStackNavigator />
     </NavigationContainer>
   );

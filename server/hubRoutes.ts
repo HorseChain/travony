@@ -4,7 +4,7 @@ import { db } from "./db";
 import {
   hubs, hubMessages, hubReactions, hubCheckIns, evDemandSignals,
   communityPrestige, userFeedback, carpoolSuggestions,
-  drivers, users, hotspots, rides, cities, evCarConnections, vehicles,
+  drivers, users, hotspots, rides, cities, evCarConnections, vehicles, regions,
 } from "@shared/schema";
 import { eq, and, gte, desc, sql, count, lt, isNull, inArray } from "drizzle-orm";
 import { computeTimeToReadyMinutes } from "./evCarDataService";
@@ -63,8 +63,23 @@ router.get("/api/openclaw/hubs", async (req, res) => {
 
     const lat = parseFloat(req.query.lat as string);
     const lng = parseFloat(req.query.lng as string);
-    const radiusKm = parseFloat(req.query.radiusKm as string) || 50;
+    const requestedRadiusKm = parseFloat(req.query.radiusKm as string);
+    const radiusKm = Number.isFinite(requestedRadiusKm) && requestedRadiusKm > 0
+      ? Math.min(requestedRadiusKm, 200)
+      : 50;
     const hasLocation = !isNaN(lat) && !isNaN(lng);
+    const regionRows = await db.select({
+      code: regions.code,
+      currency: regions.currency,
+      platformFeePercent: regions.platformFeePercent,
+    }).from(regions).where(eq(regions.isActive, true));
+    const regionMoney = new Map(regionRows.map((region) => [
+      region.code,
+      {
+        currency: region.currency,
+        platformFeePercent: parseFloat(region.platformFeePercent || "10"),
+      },
+    ]));
 
     let formatted: any[];
 
@@ -81,6 +96,8 @@ router.get("/api/openclaw/hubs", async (req, res) => {
       const evPortsTotal = h.totalChargingPorts || 0;
       const evPortsAvail = h.availablePorts || 0;
       const staged = overrides.stagedCount ?? 0;
+      const countryCode = String(h.regionCode || "AE").split("-")[0];
+      const money = regionMoney.get(countryCode) || regionMoney.get("AE");
       return {
         id: h.id,
         name: h.name,
@@ -97,6 +114,7 @@ router.get("/api/openclaw/hubs", async (req, res) => {
         demandScore: score,
         demandLevel: demandLevel(score),
         stagedCount: staged,
+        currency: money?.currency || "AED",
         // Legacy aliases for backwards compat
         totalChargingPorts: evPortsTotal,
         availablePorts: evPortsAvail,
@@ -105,13 +123,9 @@ router.get("/api/openclaw/hubs", async (req, res) => {
       };
     }
 
-    // Fetch UAE-only active hubs (regionCode starts with AE-) — location only affects distance/sort
-    const allHubs = await db.select().from(hubs).where(
-      and(
-        eq(hubs.status, "active"),
-        sql`(${hubs.regionCode} IS NULL OR ${hubs.regionCode} LIKE 'AE-%')`
-      )
-    );
+    // Nearby discovery is global. Country-specific filtering here used to hide
+    // valid local hubs whenever the rider was outside the UAE.
+    const allHubs = await db.select().from(hubs).where(eq(hubs.status, "active"));
 
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
 
@@ -132,7 +146,13 @@ router.get("/api/openclaw/hubs", async (req, res) => {
     }, {});
 
     const recentRides = hasLocation
-      ? await db.select({ pickupLat: rides.pickupLat, pickupLng: rides.pickupLng }).from(rides).where(gte(rides.createdAt, twoHoursAgo))
+      ? await db.select({
+          pickupLat: rides.pickupLat,
+          pickupLng: rides.pickupLng,
+          actualFare: rides.actualFare,
+          estimatedFare: rides.estimatedFare,
+          currency: rides.currency,
+        }).from(rides).where(gte(rides.createdAt, twoHoursAgo))
       : [];
 
     function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -147,15 +167,27 @@ router.get("/api/openclaw/hubs", async (req, res) => {
       const hLat = parseFloat(h.lat);
       const hLng = parseFloat(h.lng);
       const hubRadiusKm = (h.radiusMeters || 300) / 1000;
+      const countryCode = String(h.regionCode || "AE").split("-")[0];
+      const money = regionMoney.get(countryCode) || regionMoney.get("AE");
+      const hubCurrency = money?.currency || "AED";
 
       // staged count comes from check-ins (includes seeded activity)
       const stagedCount = checkInCountByHub[h.id] || 0;
 
-      const rideCount = hasLocation ? recentRides.filter(r => {
+      const nearbyRides = hasLocation ? recentRides.filter(r => {
         const rLat = parseFloat(r.pickupLat || "0");
         const rLng = parseFloat(r.pickupLng || "0");
-        return haversineKm(hLat, hLng, rLat, rLng) <= hubRadiusKm;
-      }).length : 0;
+        return (r.currency || "AED") === hubCurrency &&
+          haversineKm(hLat, hLng, rLat, rLng) <= hubRadiusKm;
+      }) : [];
+      const twoHourFareTotal = nearbyRides.reduce((sum, ride) => {
+        const fare = parseFloat(ride.actualFare || ride.estimatedFare || "0");
+        return Number.isFinite(fare) && fare > 0 ? sum + fare : sum;
+      }, 0);
+      const platformShare = (money?.platformFeePercent || 10) / 100;
+      const groundedYieldPerHour = twoHourFareTotal > 0
+        ? Math.round((twoHourFareTotal / 2) * (1 - platformShare) * 100) / 100
+        : 0;
 
       const distanceKm = hasLocation
         ? Math.round(haversineKm(lat, lng, hLat, hLng) * 1000) / 1000
@@ -165,12 +197,18 @@ router.get("/api/openclaw/hubs", async (req, res) => {
         lat: hLat,
         lng: hLng,
         distance: distanceKm,
-        recentRides: rideCount,
-        yieldEstimate: rideCount > 0 ? Math.round(rideCount * 5.5 * 100) / 100 : 0,
+        recentRides: nearbyRides.length,
+        yieldEstimate: groundedYieldPerHour,
         stagedCount,
         activeDrivers: stagedCount,
       });
     });
+
+    if (hasLocation) {
+      formatted = formatted
+        .filter((hub) => typeof hub.distance === "number" && hub.distance <= radiusKm)
+        .sort((a, b) => a.distance - b.distance);
+    }
 
     res.json(formatted);
   } catch (error: any) {

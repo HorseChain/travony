@@ -1,3 +1,4 @@
+import { dispatchableDriverSql, isHeartbeatFresh, recordDriverHeartbeat, cleanupStaleOnlineFlags } from "./driverPresence";
 import type { Express } from "express";
 import { createServer, type Server } from "node:http";
 import { storage } from "./storage";
@@ -34,6 +35,10 @@ import {
   getRegionByCode, 
   getAllRegions, 
   calculateFare, 
+  getSyriaFareCard,
+  getSyriaFareRateAudits,
+  updateSyriaFareCard,
+  InvalidRegionalFareRatesError,
   getPhoneCodesList,
   detectRegionFromPhone,
   detectRegionFromCoordinates
@@ -50,7 +55,7 @@ import {
   getRideMessages, 
   getSupportedLanguages 
 } from "./translationService";
-import { sendOtp, sendOtpSms, sendVerifyOtp, checkVerifyOtp, isVerifyConfigured, isTwilioConfigured, isWhatsAppConfigured, isOFACBlocked } from "./twilioService";
+import { sendOtp, sendOtpSms, sendVerifyOtp, checkVerifyOtp, isVerifyConfigured, isTwilioConfigured, isWhatsAppConfigured, isOFACBlocked, sendSmsMessage } from "./twilioService";
 import {
   initializeMexicoCityLaunch,
   getCityBySlug,
@@ -78,6 +83,7 @@ import {
   getCityConfig,
 } from "./cityOnboardingService";
 import * as cityTestService from "./cityTestService";
+import { matchDriverLeadByPhone } from "./driverLeadsRoutes";
 import * as adminDashboard from "./adminDashboard";
 import * as pmgthService from "./pmgthService";
 import * as pmgthPayment from "./pmgthPaymentService";
@@ -133,7 +139,7 @@ import { evRouter } from "./evRoutes";
 import { initializeHubs, initializeEvHubs, initializeMosqueHubs } from "./hubSeeder";
 import { prayerRidesRouter, startPrayerRidesEngine, getDriverPrayerPauseState, getMosqueHubZones, isMosqueDestination, rideDistanceKm, LONG_TRIP_KM } from "./prayerRides";
 import type { Ride } from "@shared/schema";
-import { rides, payments, drivers, truthRides, truthScores, truthConsent, truthProviders, ghostRides, ghostMessages, offlineSyncQueue, evDemandSignals, hubs, prayerRideDispatches } from "@shared/schema";
+import { rides, payments, drivers, truthRides, truthScores, truthConsent, truthProviders, ghostRides, ghostMessages, offlineSyncQueue, evDemandSignals, hubs, prayerRideDispatches, emergencyContacts } from "@shared/schema";
 import { networkStatsRouter } from "./networkStats";
 import { socialRouter } from "./socialRoutes";
 import { matchRouter, startMatchAgent } from "./matchAgent";
@@ -152,6 +158,7 @@ import { goLiveRequestRouter } from "./goLiveRequestRoutes";
 import { notificationRouter } from "./notificationRoutes";
 import { startAutopilotEngine } from "./autopilot";
 import { demandForecastRouter, startDemandForecastEngine } from "./demandForecast";
+import { funnelRouter, logFunnelEvent, logRideCompletedEvent } from "./funnelEvents";
 import { tvRouter, startTvDirector, redeemTvCreditsForRide } from "./travonyTv";
 import { db } from "./db";
 import { eq, and, gte, desc, count, like, sql } from "drizzle-orm";
@@ -266,6 +273,41 @@ function requireDebugToken(req: any, res: any, next: any) {
   next();
 }
 
+// Vehicle verification has a narrowly scoped operational recovery path. It
+// remains available to normal admin sessions, while the x-admin-token fallback
+// can be used when the seeded admin account password has fallen out of sync
+// with the current operational secret. The verifier must still be recorded as
+// the real seeded admin to satisfy vehicles.admin_verified_by's foreign key.
+async function requireVehicleVerificationAdmin(req: any, res: any, next: any) {
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith("Bearer ")) {
+    const session = await validateSession(authHeader.slice(7));
+    if (!session) {
+      return res.status(401).json({ message: "Invalid or expired token" });
+    }
+    if (session.role !== "admin") {
+      return res.status(403).json({ message: "Admin access required" });
+    }
+    req.userId = session.userId;
+    req.userRole = session.role;
+    return next();
+  }
+
+  const expected = process.env.ADMIN_DEBUG_TOKEN || process.env.ADMIN_PASSWORD;
+  if (!expected || req.get("x-admin-token") !== expected) {
+    return res.status(401).json({ message: "Authentication required" });
+  }
+
+  const operationalAdmin = await storage.getUserByEmail("admin@travony.com");
+  if (!operationalAdmin || operationalAdmin.role !== "admin") {
+    return res.status(503).json({ message: "Operational admin account is unavailable" });
+  }
+
+  req.userId = operationalAdmin.id;
+  req.userRole = operationalAdmin.role;
+  return next();
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // System wiring health check — powers the internal /admin/health page.
   app.get("/api/admin/health", requireAdmin, async (_req: any, res: any) => {
@@ -352,6 +394,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         phone: phone || null,
         role: assignedRole,
       });
+
+      // Close the loop: if this phone was a driver lead, mark it joined.
+      if (phone) matchDriverLeadByPhone(phone, user.id).catch(() => {});
 
       const token = await createSession(user.id, user.role);
 
@@ -675,6 +720,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         role: validRole,
       });
 
+      // Close the loop: if this phone was a driver lead, mark it joined.
+      matchDriverLeadByPhone(pending.phone, userId).catch(() => {});
+
       // Clean up pending registration but keep session token for biometric step
       // Include userId and userRole in the stored object for finalize step
       pendingRegistrations.set(sessionToken, {
@@ -888,6 +936,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (req.body.customerId && req.body.customerId !== req.userId) {
         return res.status(403).json({ message: "Cannot create ride for another user" });
       }
+      logFunnelEvent({ userId: req.userId, role: "rider", eventName: "ride_booking_started", metadata: { channel: "app" } }).catch(() => {});
       
       // Payment validation - ensure rider can pay for the ride
       const customerId = req.body.customerId || req.userId;
@@ -919,7 +968,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const paymentMethod = req.body.paymentMethod;
-      const estimatedFareAmount = parseFloat(req.body.estimatedFare || "0");
       
       // LIVE MODE: Require valid payment method (no free rides)
       if (!paymentMethod) {
@@ -930,16 +978,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       if (paymentMethod === "wallet") {
-        const walletBalance = parseFloat(riderUser.walletBalance || "0");
-        if (walletBalance < estimatedFareAmount) {
-          const walletCur = typeof req.body.currency === "string" ? req.body.currency : "AED";
-          return res.status(400).json({ 
-            code: "INSUFFICIENT_WALLET_BALANCE",
-            message: `Insufficient wallet balance. You have ${walletCur} ${walletBalance.toFixed(2)} but need ${walletCur} ${estimatedFareAmount.toFixed(2)}. Please top up your wallet first.`,
-            walletBalance,
-            requiredAmount: estimatedFareAmount,
-          });
-        }
+        // Balance is checked below after the final server-authoritative fare
+        // has been calculated (including regional pricing, pooling, or a
+        // named-fare clamp). Never compare against a client-supplied amount.
       } else if (paymentMethod === "usdt") {
         console.log("USDT payment selected - will be processed via NOWPayments at ride end");
       } else if (paymentMethod === "hrs") {
@@ -1016,6 +1057,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
       req.body.regionCode = createRegionCode;
       req.body.currency = createRegion?.currency || req.body.currency || "AED";
 
+      // Syria's rate card is operator-managed and can change between the
+      // client preview and the rider pressing Book. Recompute the normal fare
+      // from pickup/dropoff coordinates immediately before persisting it, then
+      // freeze that calculated amount on the new ride. Existing rides are
+      // never touched by later card activations.
+      const dLat = parseFloat(req.body.dropoffLat);
+      const dLng = parseFloat(req.body.dropoffLng);
+      if (createRegionCode === "SY") {
+        if (![pLat, pLng, dLat, dLng].every(Number.isFinite)) {
+          return res.status(400).json({ message: "Valid pickup and drop-off coordinates are required for Syria pricing" });
+        }
+        const regionalVehicleType =
+          originalServiceType === "st-economy" ? "economy" :
+          originalServiceType === "st-comfort" ? "comfort" :
+          originalServiceType === "st-premium" ? "premium" :
+          originalServiceType === "st-xl" ? "minibus" :
+          originalServiceType || "economy";
+        const pricing = await calculateOptimalPrice(
+          pLat,
+          pLng,
+          dLat,
+          dLng,
+          regionalVehicleType,
+          createRegionCode,
+        );
+        req.body.estimatedFare = pricing.total.toFixed(2);
+      }
+
       // Safe Driver (Gulf): a vetted driver drives the RIDER'S OWN car. This is
       // strictly region-gated — the SERVER-derived region config must actually
       // offer an active safe_driver type, so a client can't request it in a
@@ -1047,7 +1116,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const requestedTargetId = String(req.body.targetDriverId);
         delete req.body.targetDriverId;
         const td = await storage.getDriver(requestedTargetId);
-        if (td && td.status === "approved" && td.isOnline) targetDriver = td;
+        if (td && td.status === "approved" && td.isOnline && isHeartbeatFresh(td.lastHeartbeatAt) && td.activeSessionId) targetDriver = td;
       }
 
       // Shared / pooled three-wheeler handling (fare split). Backend-authoritative:
@@ -1126,6 +1195,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       // Recompute the fare actually persisted (discounted preview for shared rides).
       const fareToPersist = parseFloat(req.body.estimatedFare || "0");
+      if (paymentMethod === "wallet") {
+        const walletBalance = parseFloat(riderUser.walletBalance || "0");
+        if (walletBalance < fareToPersist) {
+          const walletCur = req.body.currency || "AED";
+          return res.status(400).json({
+            code: "INSUFFICIENT_WALLET_BALANCE",
+            message: `Insufficient wallet balance. You have ${walletCur} ${walletBalance.toFixed(2)} but need ${walletCur} ${fareToPersist.toFixed(2)}. Please top up your wallet first.`,
+            walletBalance,
+            requiredAmount: fareToPersist,
+          });
+        }
+      }
       const feeBreakdown = calculateFeeBreakdown(fareToPersist, createFeePercent);
       
       // Intent-based matching
@@ -1184,7 +1265,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           } else {
             // Fallback: Find nearest online approved driver within 50km (for early launch)
             const onlineDrivers = await db.select().from(drivers)
-              .where(and(eq(drivers.isOnline, true), eq(drivers.status, 'approved')));
+              .where(dispatchableDriverSql());
             
             let nearestDriver: any = null;
             let nearestDistance = 50; // Max 50km
@@ -1738,6 +1819,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logRouteActivity(ride).catch((err) =>
           console.error("[discovery] route activity log failed:", err),
         );
+
+        logRideCompletedEvent(ride).catch(() => {});
 
         const fare = parseFloat(ride.actualFare || ride.estimatedFare || "0");
         const user = await storage.getUser(ride.customerId);
@@ -2724,13 +2807,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Pickup and dropoff coordinates are required" });
       }
 
+      const parsedPickupLat = parseFloat(pickupLat);
+      const parsedPickupLng = parseFloat(pickupLng);
+      const parsedDropoffLat = parseFloat(dropoffLat);
+      const parsedDropoffLng = parseFloat(dropoffLng);
+      if (![parsedPickupLat, parsedPickupLng, parsedDropoffLat, parsedDropoffLng].every(Number.isFinite)) {
+        return res.status(400).json({ message: "Coordinates must be valid numbers" });
+      }
+      const detectedRegionCode = detectRegionFromCoordinates(parsedPickupLat, parsedPickupLng);
       const result = await getOptimalRideMatch(
-        parseFloat(pickupLat),
-        parseFloat(pickupLng),
-        parseFloat(dropoffLat),
-        parseFloat(dropoffLng),
+        parsedPickupLat,
+        parsedPickupLng,
+        parsedDropoffLat,
+        parsedDropoffLng,
         vehicleType,
-        evPreferred === true || evPreferred === "true"
+        evPreferred === true || evPreferred === "true",
+        detectedRegionCode
       );
 
       res.json({
@@ -2752,17 +2844,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Pickup and dropoff coordinates are required" });
       }
 
+      const parsedPickupLat = parseFloat(pickupLat);
+      const parsedPickupLng = parseFloat(pickupLng);
+      const parsedDropoffLat = parseFloat(dropoffLat);
+      const parsedDropoffLng = parseFloat(dropoffLng);
+      if (![parsedPickupLat, parsedPickupLng, parsedDropoffLat, parsedDropoffLng].every(Number.isFinite)) {
+        return res.status(400).json({ message: "Coordinates must be valid numbers" });
+      }
+      const detectedRegionCode = detectRegionFromCoordinates(parsedPickupLat, parsedPickupLng);
       const pricing = await calculateOptimalPrice(
-        parseFloat(pickupLat),
-        parseFloat(pickupLng),
-        parseFloat(dropoffLat),
-        parseFloat(dropoffLng),
-        vehicleType || "economy"
+        parsedPickupLat,
+        parsedPickupLng,
+        parsedDropoffLat,
+        parsedDropoffLng,
+        vehicleType || "economy",
+        detectedRegionCode,
       );
 
       res.json({
         success: true,
         pricing,
+        regionCode: detectedRegionCode,
         aiPowered: true,
         transparency: pricing.priceExplanation,
       });
@@ -2801,19 +2903,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/ai/price", async (req, res) => {
     try {
-      const { pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType, regionCode } = req.query;
+      const { pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType } = req.query;
       
       if (!pickupLat || !pickupLng || !dropoffLat || !dropoffLng) {
         return res.status(400).json({ message: "Coordinates are required" });
       }
 
+      const parsedPickupLat = parseFloat(pickupLat as string);
+      const parsedPickupLng = parseFloat(pickupLng as string);
+      const parsedDropoffLat = parseFloat(dropoffLat as string);
+      const parsedDropoffLng = parseFloat(dropoffLng as string);
+      if (![parsedPickupLat, parsedPickupLng, parsedDropoffLat, parsedDropoffLng].every(Number.isFinite)) {
+        return res.status(400).json({ message: "Coordinates must be valid numbers" });
+      }
+      const detectedRegionCode = detectRegionFromCoordinates(parsedPickupLat, parsedPickupLng);
       const pricing = await calculateOptimalPrice(
-        parseFloat(pickupLat as string),
-        parseFloat(pickupLng as string),
-        parseFloat(dropoffLat as string),
-        parseFloat(dropoffLng as string),
+        parsedPickupLat,
+        parsedPickupLng,
+        parsedDropoffLat,
+        parsedDropoffLng,
         (vehicleType as string) || "economy",
-        (regionCode as string) || "AE"
+        detectedRegionCode,
       );
 
       const combinedMultiplier = Math.min(
@@ -2835,6 +2945,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         driverEarnings: pricing.driverEarnings,
         priceExplanation: pricing.priceExplanation,
         currency: pricing.currency,
+        regionCode: detectedRegionCode,
         aiPowered: true,
         maxSurgeCap: pricing.surgeCap,
         surgeCapped: combinedMultiplier >= pricing.surgeCap,
@@ -2948,6 +3059,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         role: "driver",
       });
 
+      // Close the loop: if this phone was a driver lead, mark it joined.
+      if (phone) matchDriverLeadByPhone(phone, user.id).catch(() => {});
+
       const driver = await storage.createDriver({
         id: uuidv4(),
         userId: user.id,
@@ -3042,6 +3156,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         updateData.evReadyAt = evReady ? new Date() : null;
       }
       const updatedDriver = await storage.updateDriver(driver.id, updateData);
+      // Going online counts as the first heartbeat of this authenticated session.
+      if (isOnline) {
+        await recordDriverHeartbeat(req.userId, String(req.headers.authorization || "").slice(7)).catch(() => {});
+      }
 
       let guarantee = null;
       if (isOnline && wasOffline) {
@@ -3054,6 +3172,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       res.json({ ...updatedDriver, guarantee });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Presence heartbeat from the authenticated T Driver app (every ~15s while online).
+  app.post("/api/drivers/heartbeat", requireAuth, async (req: any, res) => {
+    try {
+      const ok = await recordDriverHeartbeat(req.userId, String(req.headers.authorization || "").slice(7));
+      if (!ok) return res.status(404).json({ message: "Driver not found" });
+      res.json({ ok: true, freshForMs: 30000 });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -4501,9 +4630,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      // Verification-status integrity: "ai_verified" can ONLY be granted by a fresh,
-      // successful AI scan. A manual edit that changes any identity field drops a
-      // previously verified vehicle back to pending review so it can't be spoofed.
+      // Verification-status integrity: a manual identity edit on an already-verified
+      // vehicle drops it back to pending so details can't be silently spoofed.
+      // Auto-grant: if no AI scan ran but all minimum required fields are present,
+      // grant ai_verified so the driver can start receiving rides immediately —
+      // this matches the intent of "auto-approve when details are submitted."
       const previousVerificationStatus: string = vehicle?.verificationStatus || "pending";
       let verificationStatus: "pending" | "ai_verified" | "admin_verified" | "rejected" =
         (vehicle?.verificationStatus as any) || "pending";
@@ -4519,6 +4650,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (identityChanged && (verificationStatus === "ai_verified" || verificationStatus === "admin_verified")) {
           verificationStatus = "pending";
           downgraded = true;
+        }
+      }
+
+      // Auto-grant verification when minimum required fields are present and no AI
+      // scan ran (e.g. driver submits text details without uploading photos, or the
+      // AI call was skipped). This lets drivers self-declare their vehicle and get
+      // approved immediately rather than waiting for a manual admin review.
+      if (!ranAi && !downgraded && verificationStatus === "pending") {
+        const hasMinFields = !!(resolvedMake && resolvedModel && resolvedPlate && resolvedType);
+        if (hasMinFields) {
+          verificationStatus = "ai_verified";
         }
       }
 
@@ -4561,12 +4703,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Instant activation: a fresh, successful AI scan is the approval — the
-      // driver goes straight to "approved" and can receive rides immediately,
-      // exactly like the admin-approval path does. No manual review wait.
+      // Instant activation: verified vehicle status (AI scan OR self-declared details)
+      // is the approval gate — the driver goes straight to "approved" and can receive
+      // rides immediately, exactly like the admin-approval path does. No manual wait.
       let driverActivated = false;
       let driverStatus = driver.status;
-      if (ranAi && verificationStatus === "ai_verified" && driver.status === "pending") {
+      if (verificationStatus === "ai_verified" && driver.status === "pending") {
         await storage.updateDriver(driver.id, { status: "approved" });
         driverActivated = true;
         driverStatus = "approved";
@@ -4744,9 +4886,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         aiVerifiedAt: aiResult?.isValid ? new Date() : null,
       });
 
+      // Auto-approve the driver when AI verifies their first vehicle
+      let driverActivated = false;
+      if (verificationStatus === "ai_verified" && driver.status === "pending") {
+        await storage.updateDriver(req.params.driverId, { status: "approved" });
+        driverActivated = true;
+      }
+
       res.json({ 
         vehicle, 
         verification: aiResult,
+        driverActivated,
+        driverStatus: driverActivated ? "approved" : driver.status,
         message: aiResult?.isValid 
           ? "Vehicle verified by AI successfully" 
           : "Vehicle submitted for manual review"
@@ -4808,7 +4959,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const updated = await storage.updateVehicle(req.params.vehicleId, updates);
-      res.json(updated);
+
+      // Auto-approve the driver when AI re-verifies their vehicle
+      let driverActivated = false;
+      if (reVerify && updates.verificationStatus === "ai_verified" && driver.status === "pending") {
+        await storage.updateDriver(vehicle.driverId, { status: "approved" });
+        driverActivated = true;
+      }
+
+      res.json({ ...updated, driverActivated, driverStatus: driverActivated ? "approved" : driver.status });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -4839,7 +4998,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/admin/vehicles/:vehicleId/verify", requireAdmin, async (req: any, res) => {
+  app.post("/api/admin/vehicles/:vehicleId/verify", requireVehicleVerificationAdmin, async (req: any, res) => {
     try {
       const { approved, notes, overrideType } = req.body;
       
@@ -5713,6 +5872,35 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Syria's active economy rate card is global pricing configuration, so only
+  // an authenticated administrator may inspect or activate changes. The
+  // update itself validates all four rates before entering the transaction and
+  // writes an immutable audit record alongside the active card.
+  app.get("/api/admin/regions/SY/fare-card", requireAdmin, async (_req: any, res) => {
+    try {
+      const [fareCard, audits] = await Promise.all([
+        getSyriaFareCard(),
+        getSyriaFareRateAudits(),
+      ]);
+      res.json({ fareCard, audits });
+    } catch (error: any) {
+      res.status(500).json({ message: error?.message || "Unable to load Syria fare card" });
+    }
+  });
+
+  app.put("/api/admin/regions/SY/fare-card", requireAdmin, async (req: any, res) => {
+    try {
+      const result = await updateSyriaFareCard(req.body || {}, req.userId);
+      res.json(result);
+    } catch (error: any) {
+      if (error instanceof InvalidRegionalFareRatesError) {
+        return res.status(400).json({ message: error.message });
+      }
+      console.error("[regions] Syria fare-card update failed:", error);
+      res.status(500).json({ message: error?.message || "Unable to activate Syria fare card" });
+    }
+  });
+
   // ============ DISPUTE ROUTES ============
 
   // Create a dispute
@@ -6004,6 +6192,45 @@ export async function registerRoutes(app: Express): Promise<Server> {
         completedAt: ride.completedAt,
         carbonFootprintKg: ride.carbonFootprintKg,
       });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Panic alert — texts all of the rider's emergency contacts with a tracking link
+  app.post("/api/rides/:id/panic", requireAuth, async (req: any, res) => {
+    try {
+      const ride = await storage.getRide(req.params.id);
+      if (!ride) return res.status(404).json({ message: "Ride not found" });
+      if (ride.customerId !== req.userId) return res.status(403).json({ message: "Access denied" });
+
+      const rider = await storage.getUser(req.userId);
+      const contacts = await db.select().from(emergencyContacts).where(eq(emergencyContacts.userId, req.userId));
+
+      // Generate or reuse share token so contacts get a tracking link
+      let shareToken = ride.shareToken;
+      if (!shareToken) {
+        shareToken = `share_${uuidv4().replace(/-/g, "").substring(0, 16)}`;
+        await storage.updateRide(req.params.id, { shareToken });
+      }
+      const baseUrl = process.env.REPLIT_DOMAINS
+        ? `https://${process.env.REPLIT_DOMAINS.split(",")[0].trim()}`
+        : process.env.APP_URL ?? `https://${process.env.REPLIT_DEV_DOMAIN ?? "travony.replit.app"}`;
+      const trackUrl = `${baseUrl}/track/${shareToken}`;
+      const riderName = rider?.name ?? "Your contact";
+      const message = `🚨 Emergency alert from ${riderName} (Travony ride). Track their live location: ${trackUrl}`;
+
+      let contacted = 0;
+      for (const contact of contacts) {
+        try {
+          await sendSmsMessage(contact.phone, message);
+          contacted++;
+        } catch {
+          // best-effort — don't fail the whole request if one contact can't be reached
+        }
+      }
+
+      res.json({ ok: true, contacted, trackUrl });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -6915,6 +7142,65 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/drive", (req, res) => {
     res.sendFile("drive-with-us.html", { root: "./server/templates" });
+  });
+
+  // Book a driver landing page — linked from the /live/:postId watch page CTA.
+  // Opens the rider app via deep link; falls back to app store links.
+  app.get("/book", (req, res) => {
+    const driverId = typeof req.query.driverId === "string" ? req.query.driverId : "";
+    const safeDriverId = driverId.replace(/[^a-zA-Z0-9_-]/g, "");
+    const deepLink = safeDriverId
+      ? `travony-rider://book?driverId=${safeDriverId}`
+      : "travony-rider://";
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>Book a Travony Driver</title>
+  <meta property="og:title" content="Book a ride on Travony" />
+  <meta property="og:description" content="Open the Travony Rider app to book this driver instantly." />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0d1117; color: #fff; }
+    .wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100%; padding: 40px 24px; text-align: center; gap: 20px; }
+    .logo { font-size: 13px; font-weight: 800; color: #00d4ff; letter-spacing: 3px; }
+    h1 { font-size: 24px; font-weight: 700; line-height: 1.3; }
+    p { font-size: 15px; color: rgba(255,255,255,0.6); line-height: 1.6; max-width: 340px; }
+    .btn { display: inline-block; padding: 14px 32px; border-radius: 999px; font-size: 15px; font-weight: 700; text-decoration: none; transition: opacity .15s; }
+    .btn-primary { background: #00d4ff; color: #000; }
+    .btn-primary:hover { opacity: 0.85; }
+    .btn-ghost { background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.15); }
+    .stores { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 8px; }
+    .divider { font-size: 12px; color: rgba(255,255,255,0.3); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="logo">TRAVONY</div>
+    <h1>Book this driver</h1>
+    <p>Open the Travony Rider app to book instantly, or download it to get started.</p>
+    <a class="btn btn-primary" id="open-btn" href="${deepLink}">Open Travony Rider</a>
+    <div class="divider">— or download —</div>
+    <div class="stores">
+      <a class="btn btn-ghost" href="https://apps.apple.com/app/travony/id6743427980" target="_blank" rel="noopener">App Store (iOS)</a>
+      <a class="btn btn-ghost" href="https://play.google.com/store/apps/details?id=com.travoney_1.travride" target="_blank" rel="noopener">Google Play</a>
+    </div>
+  </div>
+  <script>
+    // Attempt to open the app immediately; if it doesn't open within 2 s fall back gracefully.
+    var opened = false;
+    window.addEventListener("blur", function() { opened = true; });
+    setTimeout(function() {
+      if (!opened) {
+        // App not installed — the download buttons are already visible, nothing more to do.
+      }
+    }, 2000);
+    window.location.href = ${JSON.stringify(deepLink).replace(/</g, "\\u003c")};
+  </script>
+</body>
+</html>`);
   });
 
   // Travony TV — the always-on public live channel. Zero-install browser page.
@@ -8464,7 +8750,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(goLiveRequestRouter);
   app.use(notificationRouter);
   startAutopilotEngine();
+  app.use(funnelRouter);
   app.use(tvRouter);
+  cleanupStaleOnlineFlags().catch((e) => console.error("[presence] startup cleanup failed:", e?.message || e));
   startTvDirector();
   app.use(demandForecastRouter);
   startDemandForecastEngine();

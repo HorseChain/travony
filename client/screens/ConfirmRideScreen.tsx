@@ -119,6 +119,7 @@ export default function ConfirmRideScreen() {
   });
 
   const walletBalance = parseFloat(walletData?.balance || "0");
+  const currency = aiPricing?.currency || "AED";
 
   const calculateFare = (vehicle: VehicleType) => {
     if (aiPricing && vehicle.type === selectedVehicle.type) {
@@ -144,7 +145,7 @@ export default function ConfirmRideScreen() {
           dropoffAddress: dropoff.address,
           dropoffLat: dropoff.lat.toString(),
           dropoffLng: dropoff.lng.toString(),
-          serviceTypeId: selectedVehicle.id,
+          serviceTypeId: selectedVehicle.type,
           estimatedFare: calculateFare(selectedVehicle),
           distance: Number(distance.toFixed(2)),
           duration: estimatedDuration,
@@ -181,7 +182,7 @@ export default function ConfirmRideScreen() {
       if (walletBalance < fareAmount) {
         Alert.alert(
           "Insufficient Balance",
-          `Your wallet balance (AED ${walletBalance.toFixed(2)}) is less than the fare (AED ${fareAmount.toFixed(2)}). Please top up your wallet first.`
+          `Your wallet balance (${currency} ${walletBalance.toFixed(2)}) is less than the fare (${currency} ${fareAmount.toFixed(2)}). Please top up your wallet first.`
         );
         return;
       }
@@ -300,7 +301,7 @@ export default function ConfirmRideScreen() {
             </View>
             <ThemedText style={styles.vehicleName}>{vehicle.name}</ThemedText>
             <ThemedText style={[styles.vehiclePrice, { color: theme.primary }]}>
-              AED {calculateFare(vehicle)}
+              {currency} {calculateFare(vehicle)}
             </ThemedText>
           </Pressable>
         ))}
@@ -348,28 +349,28 @@ export default function ConfirmRideScreen() {
             ) : null}
             <View style={styles.fareRow}>
               <ThemedText style={[styles.fareLabel, { color: theme.textSecondary }]}>Base Fare</ThemedText>
-              <ThemedText style={styles.fareValue}>AED {aiPricing?.baseFare?.toFixed(2) || selectedVehicle.baseFare.toFixed(2)}</ThemedText>
+              <ThemedText style={styles.fareValue}>{currency} {aiPricing?.baseFare?.toFixed(2) || selectedVehicle.baseFare.toFixed(2)}</ThemedText>
             </View>
             <View style={styles.fareRow}>
               <ThemedText style={[styles.fareLabel, { color: theme.textSecondary }]}>Distance ({distance.toFixed(1)} km)</ThemedText>
-              <ThemedText style={styles.fareValue}>AED {aiPricing?.distanceCharge?.toFixed(2) || (distance * selectedVehicle.perKmRate).toFixed(2)}</ThemedText>
+              <ThemedText style={styles.fareValue}>{currency} {aiPricing?.distanceCharge?.toFixed(2) || (distance * selectedVehicle.perKmRate).toFixed(2)}</ThemedText>
             </View>
             <View style={styles.fareRow}>
               <ThemedText style={[styles.fareLabel, { color: theme.textSecondary }]}>Time (~{estimatedDuration} min)</ThemedText>
-              <ThemedText style={styles.fareValue}>AED {aiPricing?.timeCharge?.toFixed(2) || (estimatedDuration * selectedVehicle.perMinuteRate).toFixed(2)}</ThemedText>
+              <ThemedText style={styles.fareValue}>{currency} {aiPricing?.timeCharge?.toFixed(2) || (estimatedDuration * selectedVehicle.perMinuteRate).toFixed(2)}</ThemedText>
             </View>
             {aiPricing?.surgeMultiplier > 1 ? (
               <View style={styles.fareRow}>
                 <ThemedText style={[styles.fareLabel, { color: theme.warning }]}>Demand Adjustment</ThemedText>
                 <ThemedText style={[styles.fareValue, { color: theme.warning }]}>
-                  +AED {aiPricing.surgeCharge?.toFixed(2) || "0.00"}
+                  +{currency} {aiPricing.surgeCharge?.toFixed(2) || "0.00"}
                 </ThemedText>
               </View>
             ) : null}
             <View style={[styles.fareTotalRow, { borderTopColor: theme.border }]}>
               <ThemedText style={styles.fareTotalLabel}>Total</ThemedText>
               <ThemedText style={[styles.fareTotalValue, { color: theme.primary }]}>
-                AED {calculateFare(selectedVehicle)}
+                {currency} {calculateFare(selectedVehicle)}
               </ThemedText>
             </View>
             <Pressable
@@ -389,14 +390,14 @@ export default function ConfirmRideScreen() {
                     <Ionicons name="shield-checkmark-outline" size={16} color={theme.primary} />
                     <View>
                       <ThemedText style={[styles.transparencyLabel, { color: theme.textMuted }]}>Platform Fee (10%)</ThemedText>
-                      <ThemedText style={styles.transparencyValue}>AED {Number(platformFee).toFixed(2)}</ThemedText>
+                      <ThemedText style={styles.transparencyValue}>{currency} {Number(platformFee).toFixed(2)}</ThemedText>
                     </View>
                   </View>
                   <View style={styles.transparencyItem}>
                     <Ionicons name="person-outline" size={16} color={theme.success} />
                     <View>
                       <ThemedText style={[styles.transparencyLabel, { color: theme.textMuted }]}>Driver Earnings (90%)</ThemedText>
-                      <ThemedText style={[styles.transparencyValue, { color: theme.success }]}>AED {Number(driverEarnings).toFixed(2)}</ThemedText>
+                      <ThemedText style={[styles.transparencyValue, { color: theme.success }]}>{currency} {Number(driverEarnings).toFixed(2)}</ThemedText>
                     </View>
                   </View>
                 </View>

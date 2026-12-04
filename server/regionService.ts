@@ -1,6 +1,13 @@
 import { db } from "./db";
-import { regions, regionalVehicleTypes, regionalEmergencyContacts, exchangeRates } from "@shared/schema";
-import { eq, and, asc } from "drizzle-orm";
+import {
+  regions,
+  regionalVehicleTypes,
+  regionalEmergencyContacts,
+  regionalFareRateAudits,
+  exchangeRates,
+} from "@shared/schema";
+import { isCoordinateInSyria } from "@shared/syriaLocationData";
+import { eq, and, asc, desc } from "drizzle-orm";
 
 export interface RegionConfig {
   code: string;
@@ -37,6 +44,64 @@ export interface EmergencyContactInfo {
   type: string;
 }
 
+export interface RegionalFareRates {
+  baseFare: number;
+  perKmRate: number;
+  perMinuteRate: number;
+  minFare: number;
+}
+
+export interface SyriaFareCard extends RegionalFareRates {
+  regionCode: "SY";
+  vehicleType: "economy";
+  currency: "SYP";
+  currencySymbol: string;
+  activatedAt: Date;
+}
+
+export interface SyriaFareRateAudit {
+  id: string;
+  changedBy: string;
+  activatedAt: Date;
+  previousRates: RegionalFareRates;
+  nextRates: RegionalFareRates;
+}
+
+export const SYRIA_FARE_VEHICLE_TYPE = "economy" as const;
+const MAX_FARE_RATE = 99_999_999.99;
+
+export class InvalidRegionalFareRatesError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidRegionalFareRatesError";
+  }
+}
+
+function parseFareRate(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > MAX_FARE_RATE) {
+    throw new InvalidRegionalFareRatesError(`${label} must be a positive amount no greater than ${MAX_FARE_RATE}`);
+  }
+  if (Math.abs(value * 100 - Math.round(value * 100)) > 0.000001) {
+    throw new InvalidRegionalFareRatesError(`${label} may have at most two decimal places`);
+  }
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Strictly validates a complete Syria rate card before it can be activated.
+ * All quoted amounts use two-decimal database precision, so accepting a value
+ * that would be rounded on write would make the audit disagree with the live
+ * source of truth.
+ */
+export function validateSyriaFareRates(input: Partial<RegionalFareRates>): RegionalFareRates {
+  return {
+    baseFare: parseFareRate(input.baseFare, "baseFare"),
+    perKmRate: parseFareRate(input.perKmRate, "perKmRate"),
+    perMinuteRate: parseFareRate(input.perMinuteRate, "perMinuteRate"),
+    minFare: parseFareRate(input.minFare, "minFare"),
+  };
+}
+
 const DEFAULT_REGIONS: Omit<RegionConfig, 'vehicleTypes' | 'emergencyContacts'>[] = [
   { code: "AE", name: "United Arab Emirates", currency: "AED", currencySymbol: "د.إ", phoneCode: "+971", timezone: "Asia/Dubai", language: "ar", surgeCap: 1.5, platformFeePercent: 10, minFare: 10, emergencyNumber: "999", supportedPaymentMethods: ["cash", "usdt"] },
   { code: "US", name: "United States", currency: "USD", currencySymbol: "$", phoneCode: "+1", timezone: "America/New_York", language: "en", surgeCap: 1.5, platformFeePercent: 10, minFare: 5, emergencyNumber: "911", supportedPaymentMethods: ["cash", "usdt"] },
@@ -60,6 +125,7 @@ const DEFAULT_REGIONS: Omit<RegionConfig, 'vehicleTypes' | 'emergencyContacts'>[
   { code: "MX", name: "Mexico", currency: "MXN", currencySymbol: "$", phoneCode: "+52", timezone: "America/Mexico_City", language: "es", surgeCap: 1.5, platformFeePercent: 10, minFare: 35, emergencyNumber: "911", supportedPaymentMethods: ["cash", "usdt"] },
   { code: "BD", name: "Bangladesh", currency: "BDT", currencySymbol: "৳", phoneCode: "+880", timezone: "Asia/Dhaka", language: "bn", surgeCap: 1.2, platformFeePercent: 5, minFare: 20, emergencyNumber: "999", supportedPaymentMethods: ["cash", "usdt"] },
   { code: "PK", name: "Pakistan", currency: "PKR", currencySymbol: "₨", phoneCode: "+92", timezone: "Asia/Karachi", language: "ur", surgeCap: 1.5, platformFeePercent: 10, minFare: 100, emergencyNumber: "15", supportedPaymentMethods: ["cash", "usdt"] },
+  { code: "SY", name: "Syria", currency: "SYP", currencySymbol: "ل.س", phoneCode: "+963", timezone: "Asia/Damascus", language: "ar", surgeCap: 1.2, platformFeePercent: 5, minFare: 8000, emergencyNumber: "112", supportedPaymentMethods: ["cash"] },
 ];
 
 const REGIONAL_VEHICLES: Record<string, RegionalVehicle[]> = {
@@ -134,6 +200,12 @@ const REGIONAL_VEHICLES: Record<string, RegionalVehicle[]> = {
     { type: "economy", localName: "Mini", description: "Budget car", icon: "car", baseFare: 150, perKmRate: 40, perMinuteRate: 7, minFare: 150, maxPassengers: 4 },
     { type: "comfort", localName: "Go", description: "Comfortable ride", icon: "car", baseFare: 200, perKmRate: 55, perMinuteRate: 10, minFare: 200, maxPassengers: 4 },
     { type: "premium", localName: "Executive", description: "Premium sedan", icon: "car", baseFare: 350, perKmRate: 80, perMinuteRate: 15, minFare: 350, maxPassengers: 4 },
+  ],
+  "SY": [
+    { type: "moto", localName: "Moto", description: "Fast solo rides", icon: "navigation", baseFare: 10000, perKmRate: 3500, perMinuteRate: 500, minFare: 8000, maxPassengers: 1 },
+    { type: "economy", localName: "Economy", description: "Affordable city car", icon: "car", baseFare: 15000, perKmRate: 5000, perMinuteRate: 750, minFare: 15000, maxPassengers: 4 },
+    { type: "comfort", localName: "Comfort", description: "Spacious private car", icon: "car", baseFare: 25000, perKmRate: 7000, perMinuteRate: 1000, minFare: 25000, maxPassengers: 4 },
+    { type: "minibus", localName: "Minibus", description: "For families and groups", icon: "truck", baseFare: 30000, perKmRate: 9000, perMinuteRate: 1250, minFare: 30000, maxPassengers: 10 },
   ],
 };
 
@@ -213,8 +285,9 @@ export async function initializeRegions(): Promise<void> {
         supportedPaymentMethods: regionData.supportedPaymentMethods.join(","),
       }).where(eq(regions.id, region.id));
 
-      // Upsert each code-defined vehicle type: update pricing + sort order if it
-      // exists, insert it if missing. Existing extra rows are left untouched.
+      // Upsert each code-defined vehicle type. Syria's economy fare card is
+      // operator-managed once seeded, so a restart may refresh its presentation
+      // metadata but must never overwrite the active audited rates.
       const existingVehicles = await db.select().from(regionalVehicleTypes)
         .where(eq(regionalVehicleTypes.regionId, region.id));
       const vehicles = REGIONAL_VEHICLES[regionData.code] || DEFAULT_VEHICLES;
@@ -222,14 +295,18 @@ export async function initializeRegions(): Promise<void> {
         const v = vehicles[i];
         const match = existingVehicles.find(ev => ev.type === (v.type as any));
         if (match) {
+          const preservesActivatedRates =
+            regionData.code === "SY" && v.type === SYRIA_FARE_VEHICLE_TYPE;
           await db.update(regionalVehicleTypes).set({
             localName: v.localName,
             description: v.description,
             icon: v.icon,
-            baseFare: v.baseFare.toString(),
-            perKmRate: v.perKmRate.toString(),
-            perMinuteRate: v.perMinuteRate.toString(),
-            minFare: v.minFare.toString(),
+            ...(preservesActivatedRates ? {} : {
+              baseFare: v.baseFare.toString(),
+              perKmRate: v.perKmRate.toString(),
+              perMinuteRate: v.perMinuteRate.toString(),
+              minFare: v.minFare.toString(),
+            }),
             maxPassengers: v.maxPassengers,
             sortOrder: i,
             isActive: true,
@@ -312,10 +389,184 @@ export async function getAllRegions(): Promise<RegionConfig[]> {
   return result;
 }
 
+function vehicleRates(vehicle: {
+  baseFare: string;
+  perKmRate: string;
+  perMinuteRate: string;
+  minFare: string | null;
+}): RegionalFareRates {
+  return {
+    baseFare: Number(vehicle.baseFare),
+    perKmRate: Number(vehicle.perKmRate),
+    perMinuteRate: Number(vehicle.perMinuteRate),
+    minFare: Number(vehicle.minFare || "0"),
+  };
+}
+
+/**
+ * Returns Syria's currently active economy rate card and its activation time.
+ * regional_vehicle_types is intentionally the active rate source used by
+ * every pricing surface; the audit table is history only.
+ */
+export async function getSyriaFareCard(): Promise<SyriaFareCard> {
+  const [region] = await db.select().from(regions).where(eq(regions.code, "SY")).limit(1);
+  if (!region || region.currency !== "SYP") throw new Error("Syria region is not configured");
+
+  const [vehicle] = await db
+    .select()
+    .from(regionalVehicleTypes)
+    .where(and(
+      eq(regionalVehicleTypes.regionId, region.id),
+      eq(regionalVehicleTypes.type, SYRIA_FARE_VEHICLE_TYPE),
+      eq(regionalVehicleTypes.isActive, true),
+    ))
+    .limit(1);
+  if (!vehicle) throw new Error("Syria economy fare card is not configured");
+
+  const [latestAudit] = await db
+    .select()
+    .from(regionalFareRateAudits)
+    .where(and(
+      eq(regionalFareRateAudits.regionId, region.id),
+      eq(regionalFareRateAudits.vehicleType, SYRIA_FARE_VEHICLE_TYPE),
+    ))
+    .orderBy(desc(regionalFareRateAudits.activatedAt))
+    .limit(1);
+
+  return {
+    regionCode: "SY",
+    vehicleType: SYRIA_FARE_VEHICLE_TYPE,
+    currency: "SYP",
+    currencySymbol: region.currencySymbol,
+    ...vehicleRates(vehicle),
+    activatedAt: latestAudit?.activatedAt || vehicle.createdAt,
+  };
+}
+
+/**
+ * Atomically records and activates a new Syria economy rate card. Validation
+ * happens before entering the transaction; the audit insert and active update
+ * commit together, so an un-audited fare cannot become visible to quotes.
+ */
+export async function updateSyriaFareCard(
+  input: Partial<RegionalFareRates>,
+  changedBy: string,
+): Promise<{ fareCard: SyriaFareCard; audit: SyriaFareRateAudit }> {
+  const nextRates = validateSyriaFareRates(input);
+
+  return db.transaction(async (tx) => {
+    const [region] = await tx
+      .select()
+      .from(regions)
+      .where(eq(regions.code, "SY"))
+      .for("update");
+    if (!region || region.currency !== "SYP") throw new Error("Syria region is not configured");
+
+    const [vehicle] = await tx
+      .select()
+      .from(regionalVehicleTypes)
+      .where(and(
+        eq(regionalVehicleTypes.regionId, region.id),
+        eq(regionalVehicleTypes.type, SYRIA_FARE_VEHICLE_TYPE),
+        eq(regionalVehicleTypes.isActive, true),
+      ))
+      .for("update");
+    if (!vehicle) throw new Error("Syria economy fare card is not configured");
+
+    const previousRates = vehicleRates(vehicle);
+    const [audit] = await tx
+      .insert(regionalFareRateAudits)
+      .values({
+        regionId: region.id,
+        vehicleType: SYRIA_FARE_VEHICLE_TYPE,
+        previousRates,
+        nextRates,
+        changedBy,
+      })
+      .returning();
+
+    await tx
+      .update(regionalVehicleTypes)
+      .set({
+        baseFare: nextRates.baseFare.toFixed(2),
+        perKmRate: nextRates.perKmRate.toFixed(2),
+        perMinuteRate: nextRates.perMinuteRate.toFixed(2),
+        minFare: nextRates.minFare.toFixed(2),
+      })
+      .where(eq(regionalVehicleTypes.id, vehicle.id));
+
+    return {
+      fareCard: {
+        regionCode: "SY",
+        vehicleType: SYRIA_FARE_VEHICLE_TYPE,
+        currency: "SYP",
+        currencySymbol: region.currencySymbol,
+        ...nextRates,
+        activatedAt: audit.activatedAt,
+      },
+      audit: {
+        id: audit.id,
+        changedBy: audit.changedBy,
+        activatedAt: audit.activatedAt,
+        previousRates,
+        nextRates,
+      },
+    };
+  });
+}
+
+export async function getSyriaFareRateAudits(limit: number = 25): Promise<SyriaFareRateAudit[]> {
+  const [region] = await db.select({ id: regions.id }).from(regions).where(eq(regions.code, "SY")).limit(1);
+  if (!region) throw new Error("Syria region is not configured");
+
+  const rows = await db
+    .select()
+    .from(regionalFareRateAudits)
+    .where(and(
+      eq(regionalFareRateAudits.regionId, region.id),
+      eq(regionalFareRateAudits.vehicleType, SYRIA_FARE_VEHICLE_TYPE),
+    ))
+    .orderBy(desc(regionalFareRateAudits.activatedAt))
+    .limit(Math.min(Math.max(Math.floor(limit), 1), 100));
+
+  return rows.map((row) => ({
+    id: row.id,
+    changedBy: row.changedBy,
+    activatedAt: row.activatedAt,
+    previousRates: row.previousRates as RegionalFareRates,
+    nextRates: row.nextRates as RegionalFareRates,
+  }));
+}
+
+/**
+ * A lightweight, no-surge baseline for public discovery cards. It uses the
+ * same active regional vehicle rate source as booking quotes; only the route
+ * length is fixed so discovery remains cheap to render.
+ */
+export async function getRegionalDiscoveryFareEstimate(
+  regionCode: string,
+  distanceKm: number = 3,
+  durationMinutes: number = 14,
+): Promise<{ fare: number; currency: string; symbol: string }> {
+  const region = await getRegionByCode(regionCode);
+  if (!region) throw new Error(`Region ${regionCode} is not configured`);
+
+  const vehicle = region.vehicleTypes.find((candidate) => candidate.type === "economy") || region.vehicleTypes[0];
+  if (!vehicle) throw new Error(`Region ${regionCode} has no active fare card`);
+
+  const subtotal = vehicle.baseFare + distanceKm * vehicle.perKmRate + durationMinutes * vehicle.perMinuteRate;
+  return {
+    fare: Math.round(Math.max(subtotal, vehicle.minFare) * 100) / 100,
+    currency: region.currency,
+    symbol: region.currencySymbol,
+  };
+}
+
 // Authoritative server-side region detection from coordinates. Mirrors the
 // client ranges so the backend — not client input — decides which market's
 // fee/currency a ride settles under (prevents spoofing BD's 5% fee on non-BD rides).
 export function detectRegionFromCoordinates(lat: number, lng: number): string {
+  if (isCoordinateInSyria(lat, lng)) return "SY";
   if (lat >= 22.5 && lat <= 26.5 && lng >= 88.0 && lng <= 92.5) return "BD";
   if (lat >= 6.0 && lat <= 35.5 && lng >= 68.0 && lng <= 97.5) return "IN";
   if (lat >= 23.5 && lat <= 37.0 && lng >= 60.5 && lng <= 77.5) return "PK";

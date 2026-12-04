@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View, StyleSheet, Pressable, ActivityIndicator, Image } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
@@ -64,10 +64,12 @@ export default function AgoraStreamViewerScreen() {
   const [clipMarkFlash, setClipMarkFlash] = useState(false);
   const [remoteUid, setRemoteUid] = useState<number | null>(null);
   const [engineReady, setEngineReady] = useState(false);
+  const engineReadyRef = useRef(false);
   const [product, setProduct] = useState<ActiveProduct | null>(null);
   const [viewerCount, setViewerCount] = useState(0);
   const [ended, setEnded] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [joinAttempt, setJoinAttempt] = useState(0);
   // Shown when Agora detects a network handoff (cell tower switch, 5G→4G, etc.)
   // Cleared automatically once reconnection succeeds — no user action needed.
   const [isReconnecting, setIsReconnecting] = useState(false);
@@ -121,6 +123,17 @@ export default function AgoraStreamViewerScreen() {
     return () => clearTimeout(t);
   }, [tokens, engineReady, ended, joinError]);
 
+  // Joining as audience without ever receiving a publisher is a distinct
+  // failure from token/engine setup. Do not leave the rider on an endless
+  // "Waiting for host" screen if a host disappears during hand-off.
+  useEffect(() => {
+    if (!engineReady || remoteUid !== null || ended || joinError) return;
+    const t = setTimeout(() => {
+      setJoinError("The driver's video did not arrive. Try reconnecting.");
+    }, 30000);
+    return () => clearTimeout(t);
+  }, [engineReady, remoteUid, ended, joinError]);
+
   const { subscribe } = useStreamChannel(postId, tokens);
   const { current: currentGift, onGiftEvent } = useGiftAnimations();
 
@@ -158,6 +171,7 @@ export default function AgoraStreamViewerScreen() {
   useEffect(() => {
     if (!rtc || !tokens || ended) return;
     let engine: any = null;
+    let handler: any = null;
     try {
       const {
         createAgoraRtcEngine,
@@ -170,23 +184,35 @@ export default function AgoraStreamViewerScreen() {
         appId: tokens.appId,
         channelProfile: ChannelProfileType.ChannelProfileLiveBroadcasting,
       });
-      engine.registerEventHandler({
-        onJoinChannelSuccess: () => { setEngineReady(true); setIsReconnecting(false); },
+      handler = {
+        onJoinChannelSuccess: () => {
+          engineReadyRef.current = true;
+          setEngineReady(true);
+          setIsReconnecting(false);
+        },
         onUserJoined: (_conn: any, uid: number) => setRemoteUid(uid),
         onUserOffline: (_conn: any, uid: number) =>
           setRemoteUid((prev) => (prev === uid ? null : prev)),
-        // Handle cell-tower hand-offs (5G→4G) and brief Wi-Fi drops without
-        // crashing the screen. State 3 = RECONNECTING — show a small badge and
-        // keep the frozen frame visible (better than a spinner overlay).
-        // State 1/2 = CONNECTING/CONNECTED — badge clears automatically.
+        onError: (err: number, message: string) => {
+          console.log("[Stream] RTC error", err, message);
+          if (!engineReadyRef.current) setJoinError(`Couldn't join the stream (${err}).`);
+        },
+        // Agora ConnectionStateType: 1 disconnected, 2 connecting,
+        // 3 connected, 4 reconnecting, 5 failed.
         onConnectionStateChanged: (_conn: any, state: number, _reason: number) => {
-          if (state === 3) {
+          if (state === 4) {
             setIsReconnecting(true);
-          } else if (state === 1 || state === 2) {
+          } else if (state === 3) {
             setIsReconnecting(false);
+          } else if (state === 5) {
+            setIsReconnecting(false);
+            setJoinError("The stream connection failed. Try reconnecting.");
+          } else if (state === 1 && engineReadyRef.current) {
+            setIsReconnecting(true);
           }
         },
-      });
+      };
+      engine.registerEventHandler(handler);
       engine.enableVideo();
       // Lite Mode: ask for the low-quality simulcast stream.
       if (liteMode) {
@@ -210,13 +236,14 @@ export default function AgoraStreamViewerScreen() {
     return () => {
       try {
         engine?.leaveChannel();
-        engine?.unregisterEventHandler?.({});
+        if (handler) engine?.unregisterEventHandler?.(handler);
         engine?.release();
       } catch {}
+      engineReadyRef.current = false;
       setEngineReady(false);
       setRemoteUid(null);
     };
-  }, [rtc, tokens?.rtcToken, ended]);
+  }, [rtc, tokens?.rtcToken, ended, joinAttempt]);
 
   // Prefer TextureView (renders inline, no z-index black on Android).
   const AgoraRemoteView = rtc?.RtcTextureView ?? rtc?.RtcSurfaceView;
@@ -251,6 +278,20 @@ export default function AgoraStreamViewerScreen() {
               <Ionicons name="alert-circle-outline" size={44} color="rgba(255,255,255,0.5)" />
               <ThemedText style={styles.fallbackTitle}>Couldn't connect</ThemedText>
               <ThemedText style={styles.fallbackBody}>{joinError}</ThemedText>
+              <Pressable
+                style={styles.retryButton}
+                onPress={() => {
+                  setJoinError(null);
+                  setRemoteUid(null);
+                  setEngineReady(false);
+                  setIsReconnecting(false);
+                  tokenQuery.refetch();
+                  snapshotQuery.refetch();
+                  setJoinAttempt((n) => n + 1);
+                }}
+              >
+                <ThemedText style={styles.retryText}>Try again</ThemedText>
+              </Pressable>
             </>
           ) : (
             <>
@@ -386,6 +427,17 @@ const styles = StyleSheet.create({
     ...Typography.small,
     color: Glass.textOnGlassDim,
     textAlign: "center",
+  },
+  retryButton: {
+    marginTop: Spacing.sm,
+    borderRadius: BorderRadius.full,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.sm,
+  },
+  retryText: {
+    ...Typography.smallBold,
+    color: "#fff",
   },
   topBar: {
     position: "absolute",

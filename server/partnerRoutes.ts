@@ -7,6 +7,7 @@ import {
 } from "@shared/schema";
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { calculateOptimalPrice } from "./aiEngine";
+import { detectRegionFromCoordinates } from "./regionService";
 import {
   requirePartner, getUsageSummary, getPlanTier, PLAN_TIERS, PARTNER_SCOPES,
 } from "./partnerApi";
@@ -100,8 +101,9 @@ router.get("/api/partner/v1/pricing", requirePartner("pricing:read"), async (req
       });
     }
 
-    const pricing = await calculateOptimalPrice(pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType);
-    res.json({ pricing, transparency: pricing.priceExplanation });
+    const regionCode = detectRegionFromCoordinates(pickupLat, pickupLng);
+    const pricing = await calculateOptimalPrice(pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType, regionCode);
+    res.json({ regionCode, pricing, transparency: pricing.priceExplanation });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to calculate price" });
   }

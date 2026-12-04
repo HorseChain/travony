@@ -228,7 +228,7 @@ function configureExpoAndLanding(app: express.Application) {
     "fleet-dashboard.html",
   );
   const landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
-  // New main landing page (noderoad.net): the On-Time Arrivals page.
+  // New main landing page (noderoad.net): the Live Local Journeys page.
   // Served to browsers at "/" — Expo Go manifest requests on "/" are untouched.
   const ontimeLandingPath = path.resolve(
     process.cwd(), "server", "templates", "ontime-landing.html",

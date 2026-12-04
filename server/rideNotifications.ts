@@ -1,3 +1,4 @@
+import { dispatchableDriverSql } from "./driverPresence";
 import { db } from "./db";
 import { vehicles, drivers } from "@shared/schema";
 import { and, eq } from "drizzle-orm";
@@ -372,7 +373,7 @@ export async function notifyOnlineDriversOfNewRide(rideId: string): Promise<void
     const onlineDrivers = await db
       .select()
       .from(drivers)
-      .where(and(eq(drivers.isOnline, true), eq(drivers.status, "approved")));
+      .where(dispatchableDriverSql());
     if (onlineDrivers.length === 0) return;
 
     const fare = parseFloat(ride.estimatedFare || ride.actualFare || "0");

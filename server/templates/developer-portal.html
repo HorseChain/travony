@@ -3,49 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Travony Developer Portal</title>
-  <meta name="description" content="Explore Travony's mobility API for fleets, EV hubs, ride dispatch, dynamic pricing, and blockchain ride verification. Build on the intelligent mobility network." />
+  <title>Travony for AI Agents — MCP Server + Partner API</title>
+  <meta name="description" content="Add Travony to Claude, ChatGPT, or any MCP-compatible AI assistant. Five tools — quote, book, track, cancel — backed by real drivers and server-authoritative fares." />
   <link rel="canonical" href="https://travony.app/developer" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-  <meta property="og:title" content="Travony Developer Portal - Mobility API for Fleets & Rides" />
-  <meta property="og:description" content="Explore Travony's mobility API for fleets, EV hubs, ride dispatch, dynamic pricing, and blockchain ride verification." />
+  <meta property="og:title" content="Travony for AI Agents — MCP + REST" />
+  <meta property="og:description" content="Your AI assistant can book real rides. Plug Travony into Claude, ChatGPT, or any MCP client in two lines of config." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://travony.app/developer" />
   <meta property="og:image" content="https://travony.app/icons/icon-192.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Travony Developer Portal - Mobility API for Fleets & Rides" />
-  <meta name="twitter:description" content="Explore Travony's mobility API for fleets, EV hubs, ride dispatch, dynamic pricing, and blockchain ride verification." />
-  <meta name="twitter:image" content="https://travony.app/icons/icon-192.png" />
   <script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "Organization",
-      "name": "Travony",
-      "url": "https://travony.app/",
-      "logo": "https://travony.app/icons/icon-512.png",
-      "description": "Travony is an intelligent mobility network that connects riders and vehicle owners through AI-powered intent-based matching and dynamic pricing."
-    },
-    {
-      "@type": "WebSite",
-      "name": "Travony",
-      "url": "https://travony.app/"
-    },
-    {
-      "@type": "SoftwareApplication",
-      "name": "Travony Mobility API",
-      "applicationCategory": "DeveloperApplication",
-      "operatingSystem": "Any",
-      "provider": {
-        "@type": "Organization",
-        "name": "Travony"
-      },
-      "description": "Travony's mobility API for fleets, EV hubs, ride dispatch, dynamic pricing, and blockchain ride verification. Build on the intelligent mobility network.",
-      "url": "https://travony.app/developer"
-    }
-  ]
-}
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Travony Agent Gateway",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Any",
+    "url": "https://travony.app/developer",
+    "description": "MCP server and REST API for AI agents to quote and book real rides across the Gulf region.",
+    "provider": { "@type": "Organization", "name": "Travony", "url": "https://travony.app/" }
+  }
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -54,20 +32,20 @@
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     :root {
-      --bg: #0a0d12;
+      --bg:      #0a0d12;
       --surface: #111520;
-      --surface2: #161c2d;
-      --border: #1e2740;
-      --accent: #3b82f6;
+      --surface2:#161c2d;
+      --border:  #1e2740;
+      --accent:  #3b82f6;
       --accent2: #8b5cf6;
-      --green: #10b981;
-      --orange: #f59e0b;
-      --red: #ef4444;
-      --text: #e2e8f0;
-      --text2: #94a3b8;
-      --text3: #64748b;
+      --green:   #10b981;
+      --orange:  #f59e0b;
+      --red:     #ef4444;
+      --text:    #e2e8f0;
+      --text2:   #94a3b8;
+      --text3:   #64748b;
       --code-bg: #0d111b;
-      --radius: 12px;
+      --radius:  12px;
     }
 
     body {
@@ -78,491 +56,277 @@
       min-height: 100vh;
     }
 
-    /* NAV */
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* ── NAV ─────────────────────────────────────────────────────────── */
     nav {
-      position: sticky;
-      top: 0;
-      z-index: 100;
-      background: rgba(10, 13, 18, 0.9);
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(10,13,18,.92);
       backdrop-filter: blur(20px);
       border-bottom: 1px solid var(--border);
       padding: 0 40px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
+      display: flex; align-items: center; justify-content: space-between;
       height: 64px;
     }
-
     .nav-brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 700;
-      font-size: 18px;
-      color: var(--text);
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 700; font-size: 18px; color: var(--text);
       text-decoration: none;
     }
-
-    .nav-brand .logo-dot {
-      width: 32px;
-      height: 32px;
+    .logo-dot {
+      width: 32px; height: 32px;
       background: linear-gradient(135deg, var(--accent), var(--accent2));
       border-radius: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 14px;
-      font-weight: 800;
-      color: white;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px; font-weight: 800; color: #fff;
     }
-
     .nav-badge {
-      background: rgba(59,130,246,0.15);
-      border: 1px solid rgba(59,130,246,0.3);
-      color: var(--accent);
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      letter-spacing: 0.05em;
+      background: rgba(59,130,246,.15); color: var(--accent);
+      border: 1px solid rgba(59,130,246,.3);
+      border-radius: 20px; padding: 2px 10px; font-size: 11px; font-weight: 600;
     }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
+    .nav-links { display: flex; align-items: center; gap: 8px; }
     .nav-link {
-      color: var(--text2);
+      color: var(--text2); font-size: 14px; font-weight: 500;
+      padding: 8px 14px; border-radius: 8px; transition: background .15s;
       text-decoration: none;
-      font-size: 14px;
-      font-weight: 500;
-      padding: 8px 14px;
-      border-radius: 8px;
-      transition: all 0.15s;
     }
+    .nav-link:hover { background: var(--surface2); color: var(--text); text-decoration: none; }
 
-    .nav-link:hover { background: var(--surface); color: var(--text); }
-
+    /* ── BUTTONS ─────────────────────────────────────────────────────── */
     .btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 20px;
-      border-radius: 8px;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 10px 20px; border-radius: 10px;
+      font-size: 14px; font-weight: 600; cursor: pointer;
+      text-decoration: none; transition: all .15s;
       border: none;
-      text-decoration: none;
-      transition: all 0.15s;
     }
-
     .btn-primary {
-      background: var(--accent);
-      color: white;
+      background: var(--accent); color: #fff;
     }
-    .btn-primary:hover { background: #2563eb; transform: translateY(-1px); }
-
+    .btn-primary:hover { background: #2563eb; text-decoration: none; color: #fff; }
     .btn-outline {
-      background: transparent;
-      color: var(--text);
+      background: transparent; color: var(--text2);
       border: 1px solid var(--border);
     }
-    .btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+    .btn-outline:hover { background: var(--surface2); color: var(--text); text-decoration: none; }
+    .btn-green { background: var(--green); color: #fff; }
+    .btn-green:hover { background: #059669; text-decoration: none; color: #fff; }
 
-    /* HERO */
+    /* ── HERO ────────────────────────────────────────────────────────── */
     .hero {
-      padding: 100px 40px 80px;
+      max-width: 800px; margin: 0 auto;
+      padding: 96px 40px 72px;
       text-align: center;
-      max-width: 860px;
-      margin: 0 auto;
-      position: relative;
     }
-
-    .hero::before {
-      content: '';
-      position: absolute;
-      top: 0; left: 50%;
-      transform: translateX(-50%);
-      width: 600px;
-      height: 300px;
-      background: radial-gradient(ellipse at center, rgba(59,130,246,0.12) 0%, transparent 70%);
-      pointer-events: none;
-    }
-
     .hero-eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background: rgba(16,185,129,0.1);
-      border: 1px solid rgba(16,185,129,0.25);
-      color: var(--green);
-      font-size: 13px;
-      font-weight: 600;
-      padding: 6px 16px;
-      border-radius: 999px;
-      margin-bottom: 28px;
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(16,185,129,.1); border: 1px solid rgba(16,185,129,.25);
+      color: var(--green); border-radius: 20px;
+      padding: 6px 16px; font-size: 13px; font-weight: 600; margin-bottom: 28px;
     }
-
-    .hero-eyebrow .dot { width: 7px; height: 7px; background: var(--green); border-radius: 50%; animation: pulse 2s infinite; }
-
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
-
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
     .hero h1 {
-      font-size: clamp(36px, 5vw, 58px);
-      font-weight: 800;
-      line-height: 1.1;
-      letter-spacing: -0.03em;
-      margin-bottom: 24px;
+      font-size: clamp(2.2rem, 5vw, 3.5rem); font-weight: 800; line-height: 1.15;
+      letter-spacing: -.02em; margin-bottom: 20px;
     }
-
-    .hero h1 span { background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
-
+    .hero h1 span {
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
     .hero p {
-      font-size: 18px;
-      color: var(--text2);
-      max-width: 600px;
-      margin: 0 auto 40px;
-      line-height: 1.7;
+      font-size: 1.15rem; color: var(--text2); max-width: 560px; margin: 0 auto 36px;
     }
-
     .hero-ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 
-    /* STATS */
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 1px;
-      background: var(--border);
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 80px;
-    }
-
-    .stat {
-      background: var(--surface);
-      padding: 32px 24px;
-      text-align: center;
-    }
-
-    .stat-value { font-size: 32px; font-weight: 800; color: var(--text); }
-    .stat-label { font-size: 13px; color: var(--text3); margin-top: 4px; font-weight: 500; }
-
-    /* SECTION */
-    section { padding: 80px 40px; max-width: 1100px; margin: 0 auto; }
-
-    .section-label {
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--accent);
-      margin-bottom: 12px;
-    }
-
-    .section-title {
-      font-size: clamp(26px, 3vw, 38px);
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      margin-bottom: 16px;
-    }
-
-    .section-desc { font-size: 16px; color: var(--text2); max-width: 560px; line-height: 1.7; margin-bottom: 48px; }
-
-    /* API GROUPS */
-    .api-groups {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 16px;
-    }
-
-    .api-group {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-      transition: border-color 0.15s;
-    }
-
-    .api-group:hover { border-color: var(--accent); }
-
-    .api-group-icon {
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 18px;
-      margin-bottom: 16px;
-    }
-
-    .api-group h3 { font-size: 15px; font-weight: 700; margin-bottom: 8px; }
-    .api-group p { font-size: 13px; color: var(--text3); line-height: 1.6; margin-bottom: 16px; }
-
-    .endpoint-list { display: flex; flex-direction: column; gap: 6px; }
-
-    .endpoint {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 12px;
-    }
-
-    .method {
-      font-size: 10px;
-      font-weight: 700;
-      padding: 2px 6px;
-      border-radius: 4px;
-      min-width: 42px;
-      text-align: center;
-    }
-
-    .method-get { background: rgba(16,185,129,0.15); color: var(--green); }
-    .method-post { background: rgba(59,130,246,0.15); color: var(--accent); }
-    .method-patch { background: rgba(245,158,11,0.15); color: var(--orange); }
-    .method-delete { background: rgba(239,68,68,0.15); color: var(--red); }
-
-    .endpoint-path { color: var(--text2); }
-
-    /* USE CASES */
-    .use-cases { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; }
-
-    .use-case {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      overflow: hidden;
-    }
-
-    .use-case-header {
-      padding: 24px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: flex-start;
-      gap: 16px;
-    }
-
-    .use-case-icon {
-      width: 48px;
-      height: 48px;
-      border-radius: 12px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 22px;
-      flex-shrink: 0;
-    }
-
-    .use-case-header h3 { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
-    .use-case-header p { font-size: 13px; color: var(--text3); }
-
-    .use-case-body { padding: 24px; }
-
-    .step {
-      display: flex;
-      gap: 16px;
-      margin-bottom: 20px;
-      align-items: flex-start;
-    }
-
-    .step:last-child { margin-bottom: 0; }
-
-    .step-num {
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: rgba(59,130,246,0.15);
-      border: 1px solid rgba(59,130,246,0.3);
-      color: var(--accent);
-      font-size: 12px;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      margin-top: 2px;
-    }
-
-    .step-content h4 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
-    .step-content p { font-size: 13px; color: var(--text3); }
-
-    /* CODE */
-    .code-section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-
-    .code-tabs { display: flex; border-bottom: 1px solid var(--border); padding: 0 20px; gap: 4px; }
-
-    .code-tab {
-      padding: 12px 16px;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text3);
-      cursor: pointer;
-      border-bottom: 2px solid transparent;
-      transition: all 0.15s;
-      border: none;
-      background: none;
-      font-family: inherit;
-    }
-
-    .code-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
-    .code-tab:hover { color: var(--text2); }
-
-    .code-block { padding: 24px; overflow-x: auto; display: none; }
-    .code-block.active { display: block; }
-
-    pre {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 13px;
-      line-height: 1.7;
-      color: #e2e8f0;
-      white-space: pre;
-    }
-
-    .kw { color: #93c5fd; }
-    .str { color: #86efac; }
-    .num { color: #fbbf24; }
-    .cmt { color: #475569; font-style: italic; }
-    .fn { color: #c084fc; }
-    .var { color: #e2e8f0; }
-
-    /* ONBOARDING FLOW */
-    .flow {
-      display: flex;
-      flex-direction: column;
-      gap: 0;
-    }
-
-    .flow-step {
-      display: grid;
-      grid-template-columns: 80px 1fr;
-      gap: 24px;
-      align-items: start;
-      position: relative;
-    }
-
-    .flow-step:not(:last-child)::before {
-      content: '';
-      position: absolute;
-      left: 39px;
-      top: 56px;
-      bottom: -24px;
-      width: 2px;
-      background: linear-gradient(to bottom, var(--accent), transparent);
-    }
-
-    .flow-step + .flow-step { padding-top: 40px; }
-
-    .flow-num {
-      width: 44px;
-      height: 44px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, var(--accent), var(--accent2));
-      color: white;
-      font-size: 16px;
-      font-weight: 800;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      box-shadow: 0 0 0 4px rgba(59,130,246,0.15);
-    }
-
-    .flow-body { padding-top: 8px; padding-bottom: 24px; }
-    .flow-body h3 { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
-    .flow-body p { font-size: 15px; color: var(--text2); margin-bottom: 12px; line-height: 1.7; }
-
-    .flow-api {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 14px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 13px;
-      color: var(--text2);
-    }
-
-    .flow-api .method { font-size: 11px; }
-
-    /* AUTH HEADER */
-    .auth-note {
-      display: flex;
-      gap: 16px;
-      background: rgba(16,185,129,0.05);
-      border: 1px solid rgba(16,185,129,0.2);
-      border-radius: var(--radius);
-      padding: 20px;
-      margin-bottom: 32px;
-      align-items: flex-start;
-    }
-
-    .auth-note-icon { font-size: 22px; flex-shrink: 0; }
-    .auth-note h4 { font-size: 14px; font-weight: 700; margin-bottom: 4px; color: var(--green); }
-    .auth-note p { font-size: 13px; color: var(--text3); }
-    .auth-note code { font-family: 'JetBrains Mono', monospace; background: var(--code-bg); padding: 2px 6px; border-radius: 4px; color: var(--text); font-size: 12px; }
-
-    /* SCOPES TABLE */
-    .scopes-table { width: 100%; border-collapse: collapse; }
-    .scopes-table th, .scopes-table td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 14px; }
-    .scopes-table th { font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text3); }
-    .scopes-table td:first-child { font-family: 'JetBrains Mono', monospace; font-size: 13px; color: var(--accent); }
-    .scopes-table tr:last-child td { border-bottom: none; }
-
-    /* CTA SECTION */
-    .cta-section {
-      text-align: center;
+    /* ── SECTION WRAPPER ─────────────────────────────────────────────── */
+    section {
+      max-width: 1060px; margin: 0 auto;
       padding: 80px 40px;
       border-top: 1px solid var(--border);
     }
+    .section-label {
+      font-size: 12px; font-weight: 700; letter-spacing: .1em;
+      text-transform: uppercase; color: var(--accent); margin-bottom: 12px;
+    }
+    .section-title {
+      font-size: clamp(1.6rem, 3vw, 2.2rem); font-weight: 800;
+      letter-spacing: -.01em; margin-bottom: 16px;
+    }
+    .section-desc { color: var(--text2); font-size: 1rem; max-width: 640px; margin-bottom: 48px; }
 
-    .cta-section h2 { font-size: 36px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 16px; }
-    .cta-section p { font-size: 16px; color: var(--text2); margin-bottom: 40px; }
-
-    .cta-cards {
+    /* ── TOOLS GRID ──────────────────────────────────────────────────── */
+    .tools-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
       gap: 20px;
-      max-width: 860px;
-      margin: 0 auto 48px;
+    }
+    .tool-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 24px;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .tool-card:hover { border-color: rgba(59,130,246,.4); box-shadow: 0 0 0 1px rgba(59,130,246,.1); }
+    .tool-header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .tool-icon {
+      width: 40px; height: 40px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center; font-size: 18px;
+      flex-shrink: 0;
+    }
+    .tool-name { font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 600; color: var(--accent); }
+    .tool-scope {
+      display: inline-block; margin-top: 4px;
+      font-size: 10px; font-family: 'JetBrains Mono', monospace;
+      background: rgba(59,130,246,.1); color: var(--text3);
+      border: 1px solid rgba(59,130,246,.2); border-radius: 4px; padding: 2px 6px;
+    }
+    .tool-desc { color: var(--text2); font-size: 14px; line-height: 1.55; }
+
+    /* ── CODE BLOCK ──────────────────────────────────────────────────── */
+    .code-section { position: relative; }
+    .code-header {
+      display: flex; align-items: center; justify-content: space-between;
+      background: var(--surface2); border: 1px solid var(--border);
+      border-bottom: none; border-radius: var(--radius) var(--radius) 0 0;
+      padding: 10px 16px;
+    }
+    .code-label { font-size: 13px; color: var(--text3); font-family: 'JetBrains Mono', monospace; }
+    .copy-btn {
+      background: transparent; border: 1px solid var(--border); border-radius: 6px;
+      color: var(--text3); cursor: pointer; font-size: 12px; padding: 4px 10px;
+      font-family: 'Inter', sans-serif; transition: all .15s;
+    }
+    .copy-btn:hover { background: var(--surface); color: var(--text); border-color: var(--accent); }
+    .copy-btn.copied { color: var(--green); border-color: var(--green); }
+    pre {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 0 0 var(--radius) var(--radius);
+      padding: 24px; overflow-x: auto; font-size: 13px; line-height: 1.7;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .code-section-no-header pre { border-radius: var(--radius); }
+
+    /* Syntax colours */
+    .cmt { color: var(--text3); }
+    .kw  { color: #93c5fd; }
+    .str { color: #86efac; }
+    .num { color: #fca5a5; }
+    .fn  { color: #fbbf24; }
+    .key { color: #c4b5fd; }
+
+    /* Two-column code example */
+    .code-pair {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 0;
+    }
+    .code-pair .code-section:first-child pre { border-radius: var(--radius) 0 0 var(--radius); border-right: none; }
+    .code-pair .code-section:first-child .code-header { border-radius: var(--radius) 0 0 0; border-right: none; }
+    .code-pair .code-section:last-child pre { border-radius: 0 var(--radius) var(--radius) 0; }
+    .code-pair .code-section:last-child .code-header { border-radius: 0 var(--radius) 0 0; }
+
+    /* ── HOW IT WORKS ────────────────────────────────────────────────── */
+    .steps { display: grid; grid-template-columns: repeat(3,1fr); gap: 32px; }
+    .step-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 28px;
+    }
+    .step-num {
+      width: 36px; height: 36px; border-radius: 50%;
+      background: rgba(59,130,246,.15); border: 1px solid rgba(59,130,246,.3);
+      color: var(--accent); font-weight: 700; font-size: 15px;
+      display: flex; align-items: center; justify-content: center;
+      margin-bottom: 16px;
+    }
+    .step-card h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+    .step-card p { color: var(--text2); font-size: 14px; line-height: 1.55; }
+    .step-card code {
+      font-family: 'JetBrains Mono', monospace; font-size: 12px;
+      background: var(--code-bg); padding: 2px 6px; border-radius: 4px;
     }
 
-    .cta-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-      text-align: left;
+    /* ── WHY TRAVONY ─────────────────────────────────────────────────── */
+    .why-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 24px; }
+    .why-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 28px;
     }
+    .why-icon { font-size: 28px; margin-bottom: 16px; }
+    .why-card h3 { font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+    .why-card p { color: var(--text2); font-size: 14px; line-height: 1.55; }
 
-    .cta-card h4 { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
-    .cta-card p { font-size: 13px; color: var(--text3); line-height: 1.6; }
+    /* ── MCP CONFIG ──────────────────────────────────────────────────── */
+    .mcp-config-wrap { max-width: 600px; }
 
-    /* FOOTER */
+    /* ── SCOPES TABLE ────────────────────────────────────────────────── */
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--text3); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+    td { color: var(--text2); }
+    td:first-child { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--accent); }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: var(--surface2); }
+    .table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+
+    /* ── REST TABS ───────────────────────────────────────────────────── */
+    .code-tabs { display: flex; gap: 4px; background: var(--surface2); border: 1px solid var(--border); border-bottom: none; border-radius: var(--radius) var(--radius) 0 0; padding: 8px; }
+    .code-tab {
+      background: transparent; border: 1px solid transparent; border-radius: 6px;
+      color: var(--text3); cursor: pointer; font-size: 13px; font-weight: 500;
+      padding: 6px 14px; font-family: 'Inter', sans-serif; transition: all .15s;
+    }
+    .code-tab.active, .code-tab:hover { background: var(--surface); color: var(--text); border-color: var(--border); }
+    .code-block { display: none; }
+    .code-block.active { display: block; }
+    .code-block pre { border-radius: 0 0 var(--radius) var(--radius); }
+
+    /* ── CTA ─────────────────────────────────────────────────────────── */
+    .cta-section {
+      text-align: center;
+      border-top: 1px solid var(--border);
+      padding: 80px 40px;
+    }
+    .cta-section h2 { font-size: 2rem; font-weight: 800; margin-bottom: 12px; }
+    .cta-section > p { color: var(--text2); margin-bottom: 40px; }
+    .cta-cards { display: grid; grid-template-columns: repeat(3,1fr); gap: 20px; max-width: 880px; margin: 0 auto 32px; }
+    .cta-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px; text-align: left; }
+    .cta-card h4 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+    .cta-card p { color: var(--text2); font-size: 14px; margin-bottom: 20px; }
+
+    /* ── FOOTER ──────────────────────────────────────────────────────── */
     footer {
       border-top: 1px solid var(--border);
-      padding: 32px 40px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      color: var(--text3);
-      font-size: 13px;
+      padding: 28px 40px;
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 13px; color: var(--text3);
     }
+
+    /* ── KEY PANEL SCOPE ROWS ────────────────────────────────────────── */
+    .kp-scope-row {
+      display: flex; align-items: center; gap: 10px;
+      cursor: pointer; padding: 8px 12px;
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; font-size: 13px;
+    }
+    .kp-scope-row input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; flex-shrink: 0; }
+    .kp-scope-row span { font-family: 'JetBrains Mono', monospace; color: var(--accent); }
+    .kp-scope-row small { color: var(--text3); margin-left: auto; }
 
     @media (max-width: 768px) {
       nav { padding: 0 20px; }
-      .hero { padding: 60px 20px 60px; }
-      .stats { grid-template-columns: repeat(2, 1fr); }
+      .nav-links .nav-link { display: none; }
       section { padding: 60px 20px; }
-      .api-groups { grid-template-columns: 1fr; }
-      .use-cases { grid-template-columns: 1fr; }
+      .hero { padding: 60px 20px 48px; }
+      .tools-grid { grid-template-columns: 1fr; }
+      .code-pair { grid-template-columns: 1fr; }
+      .code-pair .code-section:first-child pre { border-radius: 0; border-right: 1px solid var(--border); border-bottom: none; }
+      .code-pair .code-section:first-child .code-header { border-radius: var(--radius) var(--radius) 0 0; border-right: 1px solid var(--border); }
+      .code-pair .code-section:last-child pre { border-radius: 0 0 var(--radius) var(--radius); }
+      .code-pair .code-section:last-child .code-header { border-radius: 0; }
+      .steps { grid-template-columns: 1fr; }
+      .why-grid { grid-template-columns: 1fr; }
       .cta-cards { grid-template-columns: 1fr; }
-      footer { flex-direction: column; gap: 12px; text-align: center; }
+      footer { flex-direction: column; gap: 8px; text-align: center; }
     }
   </style>
 </head>
@@ -573,14 +337,14 @@
   <a class="nav-brand" href="/">
     <div class="logo-dot">T</div>
     Travony
-    <span class="nav-badge">API v1.0</span>
+    <span class="nav-badge">MCP + REST</span>
   </a>
   <div class="nav-links">
-    <a class="nav-link" href="#api-groups">Endpoints</a>
-    <a class="nav-link" href="#agent-gateway">Agent Gateway</a>
-    <a class="nav-link" href="#onboarding">EV Onboarding</a>
-    <a class="nav-link" href="#quickstart">Quickstart</a>
-    <a class="btn btn-primary" href="/api/docs" target="_blank">Interactive Docs</a>
+    <a class="nav-link" href="#tools">Tools</a>
+    <a class="nav-link" href="#example">Example</a>
+    <a class="nav-link" href="#why">Why Travony</a>
+    <a class="nav-link" href="#rest">REST API</a>
+    <button class="btn btn-green" onclick="openKeyPanel()">Get API Key</button>
   </div>
 </nav>
 
@@ -588,688 +352,504 @@
 <div class="hero">
   <div class="hero-eyebrow">
     <span class="dot"></span>
-    API Status: Operational
+    MCP Server live at POST /mcp
   </div>
-  <h1>Build on the <span>Intelligent Mobility Network</span></h1>
+  <h1>Your AI agent can book <span>real rides</span></h1>
   <p>
-    Integrate your fleet, EV brand, or mobility app with Travony's ride dispatch, EV hub intelligence, AI pricing, and blockchain verification — all through one REST API.
+    Five tools. One API key. Claude, ChatGPT, or any MCP-compatible assistant
+    can quote, book, and track Travony rides across the Gulf — with server-authoritative
+    fares and Ed25519-signed receipts.
   </p>
   <div class="hero-ctas">
-    <a class="btn btn-primary" href="/api/docs" target="_blank">Explore API Docs</a>
-    <a class="btn btn-outline" href="#quickstart">Quickstart Guide</a>
-    <a class="btn btn-outline" href="#onboarding">EV Fleet Onboarding</a>
+    <button class="btn btn-primary" onclick="openKeyPanel()">Get API Key</button>
+    <a class="btn btn-outline" href="#example">See a booking</a>
+    <a class="btn btn-outline" href="/api/docs" target="_blank">REST Docs</a>
   </div>
 </div>
 
-<!-- STATS -->
-<div class="stats">
-  <div class="stat">
-    <div class="stat-value">70+</div>
-    <div class="stat-label">API Endpoints</div>
-  </div>
-  <div class="stat">
-    <div class="stat-value">44</div>
-    <div class="stat-label">EV Hubs Across Gulf</div>
-  </div>
-  <div class="stat">
-    <div class="stat-value">10%</div>
-    <div class="stat-label">Platform Commission</div>
-  </div>
-  <div class="stat">
-    <div class="stat-value">Polygon</div>
-    <div class="stat-label">Blockchain Verified Rides</div>
-  </div>
-</div>
-
-<!-- API GROUPS -->
-<section id="api-groups">
-  <div class="section-label">API Reference</div>
-  <div class="section-title">Everything you need to integrate</div>
+<!-- MCP TOOLS -->
+<section id="tools">
+  <div class="section-label">MCP Tools</div>
+  <div class="section-title">Five tools, quote to receipt</div>
   <div class="section-desc">
-    Seven focused API groups — each handles a distinct part of the mobility network. Start with Authentication, then add the capabilities your product needs.
+    Every tool is available over the MCP streamable HTTP endpoint (<code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">POST /mcp</code>)
+    and the REST partner API — same API key, same behaviour.
   </div>
 
-  <div class="api-groups">
+  <div class="tools-grid">
 
-    <div class="api-group">
-      <div class="api-group-icon" style="background:rgba(59,130,246,0.12)">🔐</div>
-      <h3>Authentication</h3>
-      <p>Phone OTP login. Works for riders, drivers, and fleet owners. Returns a session token for all subsequent calls.</p>
-      <div class="endpoint-list">
-        <div class="endpoint"><span class="method method-post">POST</span><span class="endpoint-path">/auth/send-otp</span></div>
-        <div class="endpoint"><span class="method method-post">POST</span><span class="endpoint-path">/auth/verify-otp</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/auth/me</span></div>
-      </div>
-    </div>
-
-    <div class="api-group">
-      <div class="api-group-icon" style="background:rgba(16,185,129,0.12)">🚗</div>
-      <h3>Rides</h3>
-      <p>Request, dispatch, track, and complete rides. Real-time status updates. Telemetry logging for dispute resolution.</p>
-      <div class="endpoint-list">
-        <div class="endpoint"><span class="method method-post">POST</span><span class="endpoint-path">/rides</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/rides/{id}</span></div>
-        <div class="endpoint"><span class="method method-patch">PATCH</span><span class="endpoint-path">/rides/{id}</span></div>
-        <div class="endpoint"><span class="method method-post">POST</span><span class="endpoint-path">/rides/{id}/telemetry</span></div>
-      </div>
-    </div>
-
-    <div class="api-group">
-      <div class="api-group-icon" style="background:rgba(139,92,246,0.12)">⚡</div>
-      <h3>EV Hubs (OpenClaw)</h3>
-      <p>Live EV charging hub data — port availability, staging status, demand signals. 44 hubs across UAE, KSA, Kuwait, Bahrain.</p>
-      <div class="endpoint-list">
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/openclaw/hubs/ev-hubs</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/openclaw/hubs/{id}/ev-status</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/openclaw/ev-demand-signals</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/openclaw/fleet/ev-staging</span></div>
-      </div>
-    </div>
-
-    <div class="api-group">
-      <div class="api-group-icon" style="background:rgba(245,158,11,0.12)">🏢</div>
-      <h3>Fleet Dashboard</h3>
-      <p>For fleet owners and car brands. Real-time vehicle tracking, AI dispatch suggestions, and demand heatmaps.</p>
-      <div class="endpoint-list">
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/fleet/dashboard/vehicles</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/fleet/dashboard/hubs</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/fleet/dashboard/demand</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/fleet/dashboard/dispatch-suggestions</span></div>
-      </div>
-    </div>
-
-    <div class="api-group">
-      <div class="api-group-icon" style="background:rgba(239,68,68,0.12)">🔗</div>
-      <h3>Blockchain</h3>
-      <p>Polygon Amoy Testnet integration. Every completed ride gets a tamper-proof hash. Public verification — no auth needed.</p>
-      <div class="endpoint-list">
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/blockchain/status</span></div>
-        <div class="endpoint"><span class="method method-post">POST</span><span class="endpoint-path">/blockchain/record-ride</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/blockchain/verify/{hash}</span></div>
-      </div>
-    </div>
-
-    <div class="api-group">
-      <div class="api-group-icon" style="background:rgba(16,185,129,0.12)">🤖</div>
-      <h3>AI & Pricing</h3>
-      <p>Dynamic fare calculation and intelligent driver matching. Factors in distance, surge, demand, and driver performance.</p>
-      <div class="endpoint-list">
-        <div class="endpoint"><span class="method method-post">POST</span><span class="endpoint-path">/ai/calculate-price</span></div>
-        <div class="endpoint"><span class="method method-post">POST</span><span class="endpoint-path">/ai/optimal-match</span></div>
-        <div class="endpoint"><span class="method method-get">GET</span><span class="endpoint-path">/intent/aligned-drivers</span></div>
-      </div>
-    </div>
-
-  </div>
-</section>
-
-<!-- EV ONBOARDING FLOW -->
-<section id="taxi-mode" style="border-top: 1px solid var(--border)">
-  <div class="section-label">Taxi Mode API</div>
-  <div class="section-title">Three calls. That's the whole API.</div>
-  <div class="section-desc">
-    The simplest way to put an EV to work. Onboard a car, flip the switch, check on it. One API key, three endpoints — clean enough to wire straight into a car's dashboard button.
-  </div>
-
-  <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: start;">
-    <div class="flow">
-
-      <div class="flow-step">
-        <div class="flow-num">1</div>
-        <div class="flow-body">
-          <h3>Onboard a car</h3>
-          <p>One call registers the car and its owner. It comes back with a <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">carId</code>. The car stays private — it won't get rides yet.</p>
-          <div class="flow-api">
-            <span class="method method-post">POST</span>
-            /v1/cars
-          </div>
-        </div>
-      </div>
-
-      <div class="flow-step">
-        <div class="flow-num">2</div>
-        <div class="flow-body">
-          <h3>Flip the switch</h3>
-          <p>Send <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">{ "active": true }</code> and the car becomes a taxi. Send <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">false</code> and it's a private car again. This is the in-car "Earn" button.</p>
-          <div class="flow-api">
-            <span class="method method-post">POST</span>
-            /v1/cars/{carId}/taxi-mode
-          </div>
-        </div>
-      </div>
-
-      <div class="flow-step">
-        <div class="flow-num">3</div>
-        <div class="flow-body">
-          <h3>Check on it</h3>
-          <p>Get one car or all of them: taxi mode on/off, battery, lifetime trips and earnings, and the ride it's on right now.</p>
-          <div class="flow-api">
-            <span class="method method-get">GET</span>
-            /v1/cars/{carId}
-          </div>
-        </div>
-      </div>
-
-    </div>
-
-    <div style="position:sticky;top:80px">
-      <div class="auth-note" style="margin-bottom:20px">
-        <div class="auth-note-icon">🔑</div>
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(59,130,246,.12)">📍</div>
         <div>
-          <h4>One header on every call</h4>
-          <p>Authenticate with your partner key: <code>X-API-Key: tvny_live_xxxx</code>. Each car belongs to the key that created it, so you only ever see your own.</p>
-          <p style="margin-top:10px">Scopes: onboarding needs <code>fleet:write</code>, the taxi-mode switch needs <code>rides:write</code>, and reading status needs <code>fleet:read</code>.</p>
+          <div class="tool-name">list_service_types</div>
+          <span class="tool-scope">pricing:read</span>
         </div>
       </div>
+      <p class="tool-desc">
+        Tell the agent what vehicle categories exist at a given location — economy, SUV, tuktuk — with indicative sample fares.
+        Use this first to let the human choose a vehicle type before quoting a real route.
+      </p>
+    </div>
 
-      <div class="code-section">
-        <div class="code-tabs">
-          <button class="code-tab active" onclick="switchTab(this, 'tm1')">1. Onboard</button>
-          <button class="code-tab" onclick="switchTab(this, 'tm2')">2. Taxi Mode</button>
-          <button class="code-tab" onclick="switchTab(this, 'tm3')">3. Status</button>
-        </div>
-        <div class="code-block active" id="tm1">
-<pre><span class="cmt">// Step 1: onboard a car (and its owner)</span>
-<span class="kw">const</span> <span class="var">res</span> = <span class="kw">await</span> fetch(<span class="str">'/api/v1/cars'</span>, {
-  method: <span class="str">'POST'</span>,
-  headers: {
-    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
-    <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span>,
-  },
-  body: <span class="fn">JSON.stringify</span>({
-    ownerName: <span class="str">'Ahmed Al Rashid'</span>,
-    ownerEmail: <span class="str">'ahmed@example.com'</span>,
-    make: <span class="str">'BYD'</span>,
-    model: <span class="str">'Atto 3'</span>,
-    plateNumber: <span class="str">'DXB-A-12345'</span>,
-    isElectric: <span class="kw">true</span>,
-  })
-});
-
-<span class="kw">const</span> { carId } = <span class="kw">await</span> res.<span class="fn">json</span>();
-<span class="cmt">// car is onboarded — still private</span></pre>
-        </div>
-        <div class="code-block" id="tm2">
-<pre><span class="cmt">// Step 2: the one switch — turn taxi mode ON</span>
-<span class="kw">await</span> fetch(<span class="str">`/api/v1/cars/${carId}/taxi-mode`</span>, {
-  method: <span class="str">'POST'</span>,
-  headers: {
-    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
-    <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span>,
-  },
-  body: <span class="fn">JSON.stringify</span>({
-    active: <span class="kw">true</span>,        <span class="cmt">// false = back to private</span>
-    lat: <span class="num">25.2048</span>,
-    lng: <span class="num">55.2708</span>,
-  })
-});
-
-<span class="cmt">// the car can now receive rides</span></pre>
-        </div>
-        <div class="code-block" id="tm3">
-<pre><span class="cmt">// Step 3: check status (one car, or all)</span>
-<span class="kw">const</span> <span class="var">car</span> = <span class="kw">await</span> fetch(<span class="str">`/api/v1/cars/${carId}`</span>, {
-  headers: { <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span> }
-}).<span class="fn">then</span>(r =&gt; r.<span class="fn">json</span>());
-
-<span class="cmt">// {</span>
-<span class="cmt">//   carId, taxiMode: true,</span>
-<span class="cmt">//   battery: { percent: 78, source: 'manual' },</span>
-<span class="cmt">//   stats: { totalTrips, totalEarnings },</span>
-<span class="cmt">//   currentRide: { pickup, dropoff, fare }</span>
-<span class="cmt">// }</span>
-
-<span class="cmt">// all your cars:</span>
-<span class="kw">await</span> fetch(<span class="str">'/api/v1/cars'</span>, {
-  headers: { <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span> }
-});</pre>
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(16,185,129,.12)">💰</div>
+        <div>
+          <div class="tool-name">get_quote</div>
+          <span class="tool-scope">pricing:read</span>
         </div>
       </div>
+      <p class="tool-desc">
+        Compute live engine-calculated fares for a specific pickup→dropoff route across every available service type.
+        No booking is created. Returns distance, currency, and per-type fares cheapest-first.
+      </p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(139,92,246,.12)">🚗</div>
+        <div>
+          <div class="tool-name">book_ride</div>
+          <span class="tool-scope">rides:write</span>
+        </div>
+      </div>
+      <p class="tool-desc">
+        Book a real ride for a rider identified by phone number. Idempotent — pass a unique
+        <code style="font-family:'JetBrains Mono',monospace;font-size:12px">idempotencyKey</code> per booking; retrying with the same key replays the original booking.
+        Returns rideId, server-computed fare, pickup OTP, and a tracking URL.
+      </p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(245,158,11,.12)">📡</div>
+        <div>
+          <div class="tool-name">get_ride_status</div>
+          <span class="tool-scope">rides:read</span>
+        </div>
+      </div>
+      <p class="tool-desc">
+        Check the current state of any ride booked under this key: pending, accepted, arriving, started, completed, or cancelled.
+        Includes driver name, vehicle plate, and live tracking URL. Receipts appear when completed.
+      </p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(239,68,68,.12)">✕</div>
+        <div>
+          <div class="tool-name">cancel_ride</div>
+          <span class="tool-scope">rides:write</span>
+        </div>
+      </div>
+      <p class="tool-desc">
+        Cancel a pending, accepted, or arriving ride booked under this key.
+        Once the driver has started the trip the ride cannot be cancelled via API.
+      </p>
+    </div>
+
+  </div>
+</section>
+
+<!-- WORKED EXAMPLE: book_ride -->
+<section id="example">
+  <div class="section-label">Worked Example</div>
+  <div class="section-title">A complete book_ride call</div>
+  <div class="section-desc">
+    MCP uses JSON-RPC 2.0 over HTTP. Send a <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">tools/call</code> message;
+    the server routes it to the matching tool and returns a structured result.
+  </div>
+
+  <div class="code-pair">
+    <div class="code-section">
+      <div class="code-header">
+        <span class="code-label">POST /mcp — request</span>
+        <button class="copy-btn" onclick="copyCode(this,'req-block')">Copy</button>
+      </div>
+<pre id="req-block"><span class="cmt">// Headers</span>
+<span class="key">Authorization</span>: <span class="str">Bearer tvny_live_xxxx</span>
+<span class="key">Content-Type</span>:  <span class="str">application/json</span>
+<span class="key">X-Agent-Id</span>:    <span class="str">my-assistant</span>
+
+<span class="cmt">// Body</span>
+{
+  <span class="key">"jsonrpc"</span>: <span class="str">"2.0"</span>,
+  <span class="key">"id"</span>: <span class="num">1</span>,
+  <span class="key">"method"</span>: <span class="str">"tools/call"</span>,
+  <span class="key">"params"</span>: {
+    <span class="key">"name"</span>: <span class="str">"book_ride"</span>,
+    <span class="key">"arguments"</span>: {
+      <span class="key">"pickup"</span>: {
+        <span class="key">"lat"</span>: <span class="num">25.2048</span>,
+        <span class="key">"lng"</span>: <span class="num">55.2708</span>,
+        <span class="key">"address"</span>: <span class="str">"Downtown Dubai"</span>
+      },
+      <span class="key">"dropoff"</span>: {
+        <span class="key">"lat"</span>: <span class="num">25.2532</span>,
+        <span class="key">"lng"</span>: <span class="num">55.3657</span>,
+        <span class="key">"address"</span>: <span class="str">"Dubai Airport T1"</span>
+      },
+      <span class="key">"riderPhone"</span>: <span class="str">"+971501234567"</span>,
+      <span class="key">"idempotencyKey"</span>: <span class="str">"a4f3c1d2-xxxx"</span>
+    }
+  }
+}</pre>
+    </div>
+    <div class="code-section">
+      <div class="code-header">
+        <span class="code-label">200 OK — response</span>
+        <button class="copy-btn" onclick="copyCode(this,'res-block')">Copy</button>
+      </div>
+<pre id="res-block">{
+  <span class="key">"jsonrpc"</span>: <span class="str">"2.0"</span>,
+  <span class="key">"id"</span>: <span class="num">1</span>,
+  <span class="key">"result"</span>: {
+    <span class="key">"content"</span>: [{
+      <span class="key">"type"</span>: <span class="str">"text"</span>,
+      <span class="key">"text"</span>: <span class="str">"{ ... }"</span>  <span class="cmt">// JSON string</span>
+    }],
+    <span class="key">"structuredContent"</span>: {
+      <span class="key">"rideId"</span>:      <span class="str">"r_8c3f1d2e"</span>,
+      <span class="key">"status"</span>:      <span class="str">"pending"</span>,
+      <span class="key">"fare"</span>:        <span class="str">"42.00"</span>,
+      <span class="key">"currency"</span>:    <span class="str">"AED"</span>,
+      <span class="key">"pickupOtp"</span>:   <span class="str">"7391"</span>,
+      <span class="key">"trackingUrl"</span>: <span class="str">"https://travony.app/live/r_8c3f1d2e"</span>,
+      <span class="key">"driver"</span>:      <span class="kw">null</span>  <span class="cmt">// fills in when accepted</span>
+    }
+  }
+}
+
+<span class="cmt">// Retry with the same idempotencyKey
+// → returns the original booking (no duplicate)</span></pre>
     </div>
   </div>
 </section>
 
-<!-- AGENT GATEWAY -->
-<section id="agent-gateway" style="border-top: 1px solid var(--border)">
-  <div class="section-label">Agent Gateway</div>
-  <div class="section-title">Let your AI book real rides</div>
-  <div class="section-desc">
-    ChatGPT plugins, Alexa skills, in-car assistants — any agent can quote and book Travony rides with five tools:
-    <code>list_service_types</code>, <code>get_quote</code>, <code>book_ride</code>, <code>get_ride_status</code>, <code>cancel_ride</code>.
-    Available as REST (<a href="/api/partner/v1/agent/openapi.json" style="color:var(--accent)">OpenAPI manifest</a>) and as an
-    <strong>MCP server</strong> at <code>POST /mcp</code> — same API key, same tools.
-    Bookings are <strong>idempotent</strong> (an <code>Idempotency-Key</code> retried never double-books), every booking carries your agent's
-    identity (<code>X-Agent-Id</code>), fares are always server-computed, and per-key daily spend caps protect you from runaway agents.
-    Ride status changes hit your webhook signed HMAC-SHA256, and completed rides get an <strong>Ed25519-signed receipt</strong> anyone can
-    verify against <code>/api/partner/v1/agent/public-key</code>. Scopes: <code>pricing:read</code>, <code>rides:read</code>, <code>rides:write</code>.
+<!-- HOW IT WORKS -->
+<section id="get-started">
+  <div class="section-label">Get Started</div>
+  <div class="section-title">Three steps to your first booking</div>
+
+  <div class="steps">
+
+    <div class="step-card">
+      <div class="step-num">1</div>
+      <h3>Create an API key</h3>
+      <p>
+        Any Travony account can issue partner API keys self-serve.
+        Log in, then call <code>POST /api/api-keys</code> with the scopes you need.
+        The key is shown once — store it securely.
+      </p>
+    </div>
+
+    <div class="step-card">
+      <div class="step-num">2</div>
+      <h3>Add to MCP config</h3>
+      <p>
+        Point your MCP client at <code>https://travony.app/mcp</code> and
+        pass your key in the header. The server advertises all five tools automatically via <code>tools/list</code>.
+      </p>
+    </div>
+
+    <div class="step-card">
+      <div class="step-num">3</div>
+      <h3>Let your agent book rides</h3>
+      <p>
+        Tell the agent to call <code>get_quote</code> to check fares, then
+        <code>book_ride</code> with a fresh <code>idempotencyKey</code>.
+        The rider receives an SMS tracking link immediately.
+      </p>
+    </div>
+
   </div>
 
-  <div class="code-section" style="margin-bottom:32px">
-    <div class="code-tabs">
-      <button class="code-tab active" onclick="switchTab(this,'agw1')">1. Quote</button>
-      <button class="code-tab" onclick="switchTab(this,'agw2')">2. Book</button>
-      <button class="code-tab" onclick="switchTab(this,'agw3')">3. MCP</button>
-      <button class="code-tab" onclick="switchTab(this,'agw4')">4. Webhooks</button>
-      <button class="code-tab" onclick="switchTab(this,'agw5')">5. Receipt</button>
-    </div>
-    <div class="code-block active" id="agw1">
-<pre><span class="cmt">// Live fares for a route — no booking created</span>
-<span class="kw">const</span> quote = <span class="kw">await</span> fetch(<span class="str">'/api/partner/v1/agent/quote'</span>, {
-  method: <span class="str">'POST'</span>,
-  headers: {
-    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
-    <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span>,
-  },
-  body: <span class="fn">JSON.stringify</span>({
-    pickup:  { lat: <span class="num">25.2048</span>, lng: <span class="num">55.2708</span>, address: <span class="str">'Downtown Dubai'</span> },
-    dropoff: { lat: <span class="num">25.2532</span>, lng: <span class="num">55.3657</span>, address: <span class="str">'Dubai Airport T1'</span> },
-  })
-}).<span class="fn">then</span>(r =&gt; r.<span class="fn">json</span>());
-
-<span class="cmt">// { currency: 'AED', distanceKm: 10.96,</span>
-<span class="cmt">//   options: [{ serviceTypeId, label, fare }, ...] }  // cheapest first</span></pre>
-    </div>
-    <div class="code-block" id="agw2">
-<pre><span class="cmt">// Book — idempotent. Retrying with the same key replays</span>
-<span class="cmt">// the original booking instead of creating a second ride.</span>
-<span class="kw">const</span> ride = <span class="kw">await</span> fetch(<span class="str">'/api/partner/v1/agent/rides'</span>, {
-  method: <span class="str">'POST'</span>,
-  headers: {
-    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
-    <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span>,
-    <span class="str">'Idempotency-Key'</span>: crypto.<span class="fn">randomUUID</span>(),
-    <span class="str">'X-Agent-Id'</span>: <span class="str">'my-chatgpt-plugin'</span>,   <span class="cmt">// who is booking</span>
-  },
-  body: <span class="fn">JSON.stringify</span>({
-    pickup:  { lat: <span class="num">25.2048</span>, lng: <span class="num">55.2708</span>, address: <span class="str">'Downtown Dubai'</span> },
-    dropoff: { lat: <span class="num">25.2532</span>, lng: <span class="num">55.3657</span>, address: <span class="str">'Dubai Airport T1'</span> },
-    riderPhone: <span class="str">'+971501234567'</span>,   <span class="cmt">// the human — gets an SMS tracking link</span>
-    serviceTypeId: quote.options[<span class="num">0</span>].serviceTypeId,  <span class="cmt">// optional; defaults to cheapest</span>
-  })
-}).<span class="fn">then</span>(r =&gt; r.<span class="fn">json</span>());
-
-<span class="cmt">// { rideId, status: 'pending', fare, currency,   // fare is SERVER-computed</span>
-<span class="cmt">//   pickupOtp, trackingUrl, driver: { name, car, plate, etaMin } }</span>
-
-<span class="cmt">// later:  GET  /api/partner/v1/agent/rides/:rideId</span>
-<span class="cmt">//         POST /api/partner/v1/agent/rides/:rideId/cancel</span></pre>
-    </div>
-    <div class="code-block" id="agw3">
-<pre><span class="cmt">// MCP — plug Travony into Claude, ChatGPT or any MCP client.</span>
-<span class="cmt">// Streamable HTTP endpoint, authenticated with your API key:</span>
-{
-  <span class="str">"mcpServers"</span>: {
-    <span class="str">"travony"</span>: {
-      <span class="str">"url"</span>: <span class="str">"https://travony.replit.app/mcp"</span>,
-      <span class="str">"headers"</span>: {
-        <span class="str">"X-API-Key"</span>: <span class="str">"tvny_live_xxxx"</span>,
-        <span class="str">"X-Agent-Id"</span>: <span class="str">"my-assistant"</span>
+  <div class="mcp-config-wrap" style="margin-top:40px">
+    <div class="code-section">
+      <div class="code-header">
+        <span class="code-label">MCP client config (Claude Desktop / any MCP client)</span>
+        <button class="copy-btn" onclick="copyCode(this,'mcp-cfg')">Copy</button>
+      </div>
+<pre id="mcp-cfg">{
+  <span class="key">"mcpServers"</span>: {
+    <span class="key">"travony"</span>: {
+      <span class="key">"url"</span>:     <span class="str">"https://travony.app/mcp"</span>,
+      <span class="key">"headers"</span>: {
+        <span class="key">"Authorization"</span>: <span class="str">"Bearer tvny_live_xxxx"</span>,
+        <span class="key">"X-Agent-Id"</span>:    <span class="str">"my-assistant"</span>
       }
     }
   }
 }
 
-<span class="cmt">// Bearer auth also works: Authorization: Bearer tvny_live_xxxx</span>
-<span class="cmt">// tools/list → list_service_types, get_quote, book_ride,</span>
-<span class="cmt">//              get_ride_status, cancel_ride</span></pre>
+<span class="cmt">// Bearer auth also accepted — compatible with MCP clients
+// that don't support custom headers via X-API-Key.</span></pre>
     </div>
-    <div class="code-block" id="agw4">
-<pre><span class="cmt">// Register a webhook — ride.accepted / ride.arriving / ride.started /</span>
-<span class="cmt">// ride.completed / ride.cancelled POST to your https URL with retries.</span>
-<span class="kw">const</span> { secret } = <span class="kw">await</span> fetch(<span class="str">'/api/partner/v1/agent/webhooks'</span>, {
-  method: <span class="str">'POST'</span>,
-  headers: { <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>, <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span> },
-  body: <span class="fn">JSON.stringify</span>({ url: <span class="str">'https://your-agent.example.com/travony-hook'</span> })
-}).<span class="fn">then</span>(r =&gt; r.<span class="fn">json</span>());  <span class="cmt">// secret is shown ONCE — store it</span>
+  </div>
 
-<span class="cmt">// Verify deliveries (Express example):</span>
-app.<span class="fn">post</span>(<span class="str">'/travony-hook'</span>, express.<span class="fn">raw</span>({ type: <span class="str">'*/*'</span> }), (req, res) =&gt; {
-  <span class="kw">const</span> [t, v1] = req.headers[<span class="str">'x-travony-signature'</span>]
-    .<span class="fn">split</span>(<span class="str">','</span>).<span class="fn">map</span>(p =&gt; p.<span class="fn">split</span>(<span class="str">'='</span>)[<span class="num">1</span>]);
-  <span class="kw">const</span> expected = crypto.<span class="fn">createHmac</span>(<span class="str">'sha256'</span>, secret)
-    .<span class="fn">update</span>(<span class="str">`${t}.${req.body}`</span>).<span class="fn">digest</span>(<span class="str">'hex'</span>);
-  <span class="kw">if</span> (expected !== v1) <span class="kw">return</span> res.<span class="fn">status</span>(<span class="num">403</span>).<span class="fn">end</span>();
-  <span class="cmt">// JSON.parse(req.body) → { event, rideId, status, fare, ... }</span>
-  res.<span class="fn">status</span>(<span class="num">200</span>).<span class="fn">end</span>();
-});</pre>
-    </div>
-    <div class="code-block" id="agw5">
-<pre><span class="cmt">// Completed rides have a server-signed, independently verifiable receipt</span>
-<span class="kw">const</span> r = <span class="kw">await</span> fetch(<span class="str">`/api/partner/v1/agent/rides/${rideId}/receipt`</span>, {
-  headers: { <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span> }
-}).<span class="fn">then</span>(r =&gt; r.<span class="fn">json</span>());
-
-<span class="cmt">// Verify with Node's crypto — no Travony call needed:</span>
-<span class="kw">const</span> valid = crypto.<span class="fn">verify</span>(
-  <span class="kw">null</span>,                                  <span class="cmt">// Ed25519</span>
-  Buffer.<span class="fn">from</span>(r.canonical, <span class="str">'utf8'</span>),
-  crypto.<span class="fn">createPublicKey</span>(r.publicKey),   <span class="cmt">// pin it from /agent/public-key</span>
-  Buffer.<span class="fn">from</span>(r.signature, <span class="str">'base64'</span>)
-);
-<span class="cmt">// r.payload → { rideId, agentId, fare, currency, route, completedAt, blockchainHash }</span></pre>
-    </div>
+  <div style="margin-top:32px; display:flex; gap:12px; flex-wrap:wrap">
+    <button class="btn btn-primary" onclick="openKeyPanel()">Create API Key</button>
+    <a class="btn btn-outline" href="/api/partner/v1/agent/openapi.json" target="_blank">OpenAPI manifest</a>
+    <a class="btn btn-outline" href="/api/docs" target="_blank">Full REST docs</a>
   </div>
 </section>
 
-<section id="onboarding" style="border-top: 1px solid var(--border)">
-  <div class="section-label">EV Fleet Onboarding (Advanced)</div>
-  <div class="section-title">Full control: the 5-step EV pipeline</div>
-  <div class="section-desc">
-    Designed for car brands, leasing companies, and fleet operators. Every EV is automatically tagged, verified, and tracked across the charging hub network.
-  </div>
+<!-- INLINE KEY CREATION PANEL -->
+<div id="key-panel-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:1000;align-items:center;justify-content:center;padding:20px">
+  <div id="key-panel" style="background:var(--surface);border:1px solid var(--border);border-radius:16px;width:100%;max-width:480px;padding:32px;position:relative;max-height:90vh;overflow-y:auto">
+    <button onclick="closeKeyPanel()" style="position:absolute;top:16px;right:16px;background:transparent;border:none;color:var(--text3);cursor:pointer;font-size:20px;line-height:1">✕</button>
 
-  <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: start;">
-    <div class="flow">
-
-      <div class="flow-step">
-        <div class="flow-num">1</div>
-        <div class="flow-body">
-          <h3>Register the fleet owner</h3>
-          <p>The car brand or leasing company creates a <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">fleet_owner</code> account via OTP. One account manages unlimited vehicles.</p>
-          <div class="flow-api">
-            <span class="method method-post">POST</span>
-            /auth/complete-registration
-          </div>
-        </div>
-      </div>
-
-      <div class="flow-step">
-        <div class="flow-num">2</div>
-        <div class="flow-body">
-          <h3>Register each EV</h3>
-          <p>Submit make, model, plate number, and set <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">isElectric: true</code>. The vehicle is tagged in the EV network immediately.</p>
-          <div class="flow-api">
-            <span class="method method-post">POST</span>
-            /vehicles
-          </div>
-        </div>
-      </div>
-
-      <div class="flow-step">
-        <div class="flow-num">3</div>
-        <div class="flow-body">
-          <h3>AI photo verification</h3>
-          <p>Upload front, side, and interior photos. GPT-4o Vision inspects the vehicle and assigns a condition score (1–10). Score 6+ passes automatically — no human needed.</p>
-          <div class="flow-api">
-            <span class="method method-post">POST</span>
-            /vehicles/verify
-          </div>
-        </div>
-      </div>
-
-      <div class="flow-step">
-        <div class="flow-num">4</div>
-        <div class="flow-body">
-          <h3>Driver goes online</h3>
-          <p>The driver (or the vehicle's onboard system) calls the status endpoint to become available for dispatch. Travony's AI immediately starts matching riders.</p>
-          <div class="flow-api">
-            <span class="method method-patch">PATCH</span>
-            /drivers/status
-          </div>
-        </div>
-      </div>
-
-      <div class="flow-step">
-        <div class="flow-num">5</div>
-        <div class="flow-body">
-          <h3>EV hub check-in when battery is low</h3>
-          <p>Driver checks into an EV hub. The system shows staging status — charging → ready → departing. Travony holds dispatch until the EV is ready.</p>
-          <div class="flow-api">
-            <span class="method method-post">POST</span>
-            /openclaw/hubs/{id}/check-in
-          </div>
-        </div>
-      </div>
-
+    <!-- Step 0: checking session -->
+    <div id="kp-step-checking" style="display:none">
+      <div style="text-align:center;padding:48px 20px 40px;color:var(--text3);font-size:14px">Checking sign-in status…</div>
     </div>
 
-    <div style="position:sticky;top:80px">
-      <div class="auth-note" style="margin-bottom:20px">
-        <div class="auth-note-icon">⚡</div>
-        <div>
-          <h4>EV-Preferred Rides</h4>
-          <p>Riders can request <code>evPreferred: true</code> in the ride request. Travony's dispatch engine prioritises EVs and logs EV demand signals — giving your fleet more rides.</p>
-        </div>
+    <!-- Step 1: phone -->
+    <div id="kp-step-phone">
+      <h3 style="font-size:20px;font-weight:700;margin-bottom:8px">Create API Key</h3>
+      <p style="color:var(--text2);font-size:14px;margin-bottom:24px">Enter your Travony account phone number. We'll send a one-time code to verify you.</p>
+      <label style="display:block;font-size:13px;font-weight:600;color:var(--text2);margin-bottom:8px">Phone (E.164 format)</label>
+      <input id="kp-phone" type="tel" placeholder="+971501234567"
+        style="width:100%;background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;color:var(--text);font-size:14px;font-family:'Inter',sans-serif;outline:none;margin-bottom:16px"
+        onkeydown="if(event.key==='Enter')sendOtp()" />
+      <div id="kp-phone-err" style="color:#f87171;font-size:13px;margin-bottom:12px;display:none"></div>
+      <button class="btn btn-primary" onclick="sendOtp()" style="width:100%;justify-content:center">Send code</button>
+    </div>
+
+    <!-- Step 2: OTP -->
+    <div id="kp-step-otp" style="display:none">
+      <h3 style="font-size:20px;font-weight:700;margin-bottom:8px">Enter code</h3>
+      <p id="kp-otp-hint" style="color:var(--text2);font-size:14px;margin-bottom:24px">We sent a code to your phone.</p>
+      <label style="display:block;font-size:13px;font-weight:600;color:var(--text2);margin-bottom:8px">6-digit code</label>
+      <input id="kp-otp" type="text" inputmode="numeric" placeholder="123456" maxlength="6"
+        style="width:100%;background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;color:var(--text);font-size:14px;font-family:'JetBrains Mono',monospace;letter-spacing:.2em;outline:none;margin-bottom:16px"
+        onkeydown="if(event.key==='Enter')verifyOtp()" />
+      <div id="kp-otp-err" style="color:#f87171;font-size:13px;margin-bottom:12px;display:none"></div>
+      <button class="btn btn-primary" onclick="verifyOtp()" style="width:100%;justify-content:center">Verify</button>
+      <button onclick="kpShowStep('phone')" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:13px;margin-top:12px;font-family:'Inter',sans-serif">← Change number</button>
+    </div>
+
+    <!-- Step 3: create key -->
+    <div id="kp-step-create" style="display:none">
+      <h3 style="font-size:20px;font-weight:700;margin-bottom:8px">Configure your key</h3>
+      <p style="color:var(--text2);font-size:14px;margin-bottom:24px">Choose a name and the scopes your agent needs.</p>
+
+      <label style="display:block;font-size:13px;font-weight:600;color:var(--text2);margin-bottom:8px">Key name</label>
+      <input id="kp-name" type="text" placeholder="My AI assistant" maxlength="60"
+        style="width:100%;background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;color:var(--text);font-size:14px;font-family:'Inter',sans-serif;outline:none;margin-bottom:20px" />
+
+      <label style="display:block;font-size:13px;font-weight:600;color:var(--text2);margin-bottom:12px">Scopes</label>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:24px">
+        <label class="kp-scope-row"><input type="checkbox" value="pricing:read" checked /> <span>pricing:read</span> <small>quote fares</small></label>
+        <label class="kp-scope-row"><input type="checkbox" value="rides:read" />  <span>rides:read</span>  <small>track rides</small></label>
+        <label class="kp-scope-row"><input type="checkbox" value="rides:write" checked /> <span>rides:write</span> <small>book &amp; cancel</small></label>
+        <label class="kp-scope-row"><input type="checkbox" value="fleet:read" />  <span>fleet:read</span>  <small>read vehicles</small></label>
+        <label class="kp-scope-row"><input type="checkbox" value="fleet:write" /> <span>fleet:write</span> <small>onboard vehicles</small></label>
       </div>
 
-      <div class="code-section">
-        <div class="code-tabs">
-          <button class="code-tab active" onclick="switchTab(this, 'reg')">Register EV</button>
-          <button class="code-tab" onclick="switchTab(this, 'verify')">AI Verify</button>
-          <button class="code-tab" onclick="switchTab(this, 'online')">Go Online</button>
-        </div>
-        <div class="code-block active" id="reg">
-<pre><span class="cmt">// Step 2: Register an EV vehicle</span>
-<span class="kw">const</span> <span class="var">response</span> = <span class="kw">await</span> fetch(<span class="str">'/api/vehicles'</span>, {
-  method: <span class="str">'POST'</span>,
-  headers: {
-    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
-    <span class="str">'Authorization'</span>: <span class="str">`Bearer ${token}`</span>,
-  },
-  body: <span class="fn">JSON.stringify</span>({
-    make: <span class="str">'BYD'</span>,
-    model: <span class="str">'Atto 3'</span>,
-    year: <span class="num">2024</span>,
-    color: <span class="str">'White'</span>,
-    plateNumber: <span class="str">'DXB-A-12345'</span>,
-    type: <span class="str">'economy'</span>,
-    isElectric: <span class="kw">true</span>,   <span class="cmt">// Tags as EV</span>
-  })
-});
+      <div id="kp-create-err" style="color:#f87171;font-size:13px;margin-bottom:12px;display:none"></div>
+      <button class="btn btn-primary" onclick="createKey()" style="width:100%;justify-content:center">Create key</button>
+    </div>
 
-<span class="kw">const</span> { id } = <span class="kw">await</span> response.<span class="fn">json</span>();
-<span class="cmt">// Vehicle created — proceed to verification</span></pre>
-        </div>
-        <div class="code-block" id="verify">
-<pre><span class="cmt">// Step 3: Submit photos for AI verification</span>
-<span class="kw">const</span> <span class="var">result</span> = <span class="kw">await</span> fetch(<span class="str">'/api/vehicles/verify'</span>, {
-  method: <span class="str">'POST'</span>,
-  headers: {
-    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
-    <span class="str">'Authorization'</span>: <span class="str">`Bearer ${token}`</span>,
-  },
-  body: <span class="fn">JSON.stringify</span>({
-    vehicleId: id,
-    photoFront: <span class="str">'https://...'</span>,
-    photoSide: <span class="str">'https://...'</span>,
-    photoInterior: <span class="str">'https://...'</span>,
-  })
-});
-
-<span class="kw">const</span> { verificationStatus, conditionScore } 
-  = <span class="kw">await</span> result.<span class="fn">json</span>();
-
-<span class="cmt">// conditionScore >= 6 → ai_verified</span>
-<span class="cmt">// conditionScore < 6  → rejected</span></pre>
-        </div>
-        <div class="code-block" id="online">
-<pre><span class="cmt">// Step 4: Driver/vehicle goes online</span>
-<span class="kw">await</span> fetch(<span class="str">'/api/drivers/status'</span>, {
-  method: <span class="str">'PATCH'</span>,
-  headers: {
-    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
-    <span class="str">'Authorization'</span>: <span class="str">`Bearer ${token}`</span>,
-  },
-  body: <span class="fn">JSON.stringify</span>({
-    isOnline: <span class="kw">true</span>
-  })
-});
-
-<span class="cmt">// Start sending location every 5 seconds:</span>
-<span class="fn">setInterval</span>(<span class="kw">async</span> () => {
-  <span class="kw">const</span> { lat, lng } = <span class="kw">await</span> <span class="fn">getGPS</span>();
-  <span class="kw">await</span> fetch(<span class="str">`/api/drivers/${driverId}/location`</span>, {
-    method: <span class="str">'POST'</span>,
-    body: <span class="fn">JSON.stringify</span>({ lat, lng })
-  });
-}, <span class="num">5000</span>);</pre>
-        </div>
+    <!-- Step 4: show key -->
+    <div id="kp-step-done" style="display:none">
+      <div style="font-size:28px;margin-bottom:12px">🔑</div>
+      <h3 style="font-size:20px;font-weight:700;margin-bottom:8px">Key created</h3>
+      <p style="color:#fbbf24;font-size:13px;font-weight:600;margin-bottom:16px">Store this key now — it will not be shown again.</p>
+      <div style="position:relative">
+        <code id="kp-key-value" style="display:block;background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 44px 14px 14px;font-family:'JetBrains Mono',monospace;font-size:13px;word-break:break-all;color:var(--green)"></code>
+        <button onclick="copyKeyValue()" id="kp-copy-key" title="Copy"
+          style="position:absolute;top:10px;right:10px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;cursor:pointer;font-size:12px;padding:4px 8px;color:var(--text2)">Copy</button>
       </div>
+      <p style="color:var(--text2);font-size:13px;margin-top:16px">Paste this as your <code style="font-family:'JetBrains Mono',monospace;font-size:12px">Authorization: Bearer &lt;key&gt;</code> header in the MCP config above.</p>
+      <button class="btn btn-outline" onclick="closeKeyPanel()" style="margin-top:20px;width:100%;justify-content:center">Done</button>
     </div>
   </div>
-</section>
+</div>
 
-<!-- QUICKSTART -->
-<section id="quickstart" style="border-top: 1px solid var(--border)">
-  <div class="section-label">Quickstart</div>
-  <div class="section-title">From zero to first ride in 5 minutes</div>
+<!-- WHY TRAVONY -->
+<section id="why">
+  <div class="section-label">Why Travony</div>
+  <div class="section-title">Built for the AI-era of mobility</div>
 
-  <div class="auth-note">
-    <div class="auth-note-icon">🔑</div>
-    <div>
-      <h4>Two ways to authenticate</h4>
+  <div class="why-grid">
+
+    <div class="why-card">
+      <div class="why-icon">🌍</div>
+      <h3>Gulf-wide coverage</h3>
       <p>
-        <strong>User sessions:</strong> <code>Authorization: Bearer &lt;token&gt;</code> — obtained from <code>/api/auth/verify-otp</code><br/>
-        <strong>B2B API keys:</strong> <code>X-API-Key: tvny_live_xxxx</code> — for fleet brands and machine-to-machine calls. Create one below.
+        Operational across UAE, Saudi Arabia, Kuwait, Bahrain, and Egypt — 36 cities, multiple vehicle types
+        per city from economy saloons to tuktuks. Server-computed fares in the local currency so your agent
+        never needs to know exchange rates.
       </p>
     </div>
+
+    <div class="why-card">
+      <div class="why-icon">🎥</div>
+      <h3>Drivers who go live</h3>
+      <p>
+        Travony drivers stream their rides live on Agora or Twitch. Riders watch their driver approach in real time.
+        This isn't just a ride — it's an experience your AI agent books into. Riders share clip highlights
+        afterward, creating organic reach at zero cost.
+      </p>
+    </div>
+
+    <div class="why-card">
+      <div class="why-icon">🔐</div>
+      <h3>Agent-safe by design</h3>
+      <p>
+        Every booking is idempotent, every fare is server-authoritative, and completed rides carry an
+        Ed25519-signed receipt your system can verify without calling Travony. Daily spend caps per key
+        protect you from runaway loops. Scoped access means a <code>pricing:read</code> key can never book.
+      </p>
+    </div>
+
+  </div>
+</section>
+
+<!-- REST AGENT API -->
+<section id="rest">
+  <div class="section-label">REST Partner API</div>
+  <div class="section-title">Same tools, pure HTTP</div>
+  <div class="section-desc">
+    Prefer REST over MCP? Use <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">/api/partner/v1/agent/*</code>
+    with your API key. All five tools map 1:1 to REST endpoints. Bookings carry the same
+    <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">Idempotency-Key</code> header, and the response shape is identical.
   </div>
 
-  <div class="code-section" style="margin-bottom:32px">
+  <div class="code-section">
     <div class="code-tabs">
-      <button class="code-tab active" onclick="switchTab(this,'qs1')">1. Login</button>
-      <button class="code-tab" onclick="switchTab(this,'qs2')">2. Price Estimate</button>
-      <button class="code-tab" onclick="switchTab(this,'qs3')">3. Request Ride</button>
-      <button class="code-tab" onclick="switchTab(this,'qs4')">4. API Key</button>
+      <button class="code-tab active" onclick="switchTab(this,'r1')">Quote</button>
+      <button class="code-tab" onclick="switchTab(this,'r2')">Book</button>
+      <button class="code-tab" onclick="switchTab(this,'r3')">Status</button>
+      <button class="code-tab" onclick="switchTab(this,'r4')">Webhooks</button>
+      <button class="code-tab" onclick="switchTab(this,'r5')">Receipt</button>
     </div>
-    <div class="code-block active" id="qs1">
-<pre><span class="cmt">// Send OTP</span>
-<span class="kw">await</span> fetch(<span class="str">'/api/auth/send-otp'</span>, {
+    <div class="code-block active" id="r1">
+<pre><span class="kw">const</span> quote = <span class="kw">await</span> fetch(<span class="str">'/api/partner/v1/agent/quote'</span>, {
   method: <span class="str">'POST'</span>,
-  headers: { <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> },
-  body: <span class="fn">JSON.stringify</span>({ phone: <span class="str">'+971501234567'</span> })
-});
-
-<span class="cmt">// Verify OTP → get session token</span>
-<span class="kw">const</span> { token, user } = <span class="kw">await</span> fetch(<span class="str">'/api/auth/verify-otp'</span>, {
-  method: <span class="str">'POST'</span>,
-  headers: { <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> },
+  headers: {
+    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
+    <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span>,
+  },
   body: <span class="fn">JSON.stringify</span>({
-    phone: <span class="str">'+971501234567'</span>,
-    code: <span class="str">'123456'</span>
+    pickup:  { lat: <span class="num">25.2048</span>, lng: <span class="num">55.2708</span>, address: <span class="str">'Downtown Dubai'</span> },
+    dropoff: { lat: <span class="num">25.2532</span>, lng: <span class="num">55.3657</span>, address: <span class="str">'Dubai Airport T1'</span> },
   })
 }).<span class="fn">then</span>(r => r.<span class="fn">json</span>());
 
-<span class="cmt">// Use token in all subsequent requests</span>
-<span class="kw">const</span> headers = { <span class="str">'Authorization'</span>: <span class="str">`Bearer ${token}`</span> };</pre>
+<span class="cmt">// { currency: 'AED', distanceKm: 10.96,
+//   options: [{ serviceTypeId, label, fare }, ...] }</span></pre>
     </div>
-    <div class="code-block" id="qs2">
-<pre><span class="cmt">// Get dynamic fare estimate before booking</span>
-<span class="kw">const</span> { estimatedFare, currency, surgeMultiplier, driverEarnings }
-  = <span class="kw">await</span> fetch(<span class="str">'/api/ai/calculate-price'</span>, {
-    method: <span class="str">'POST'</span>,
-    headers: { ...headers, <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> },
-    body: <span class="fn">JSON.stringify</span>({
-      pickupLat: <span class="num">25.2048</span>,
-      pickupLng: <span class="num">55.2708</span>,
-      dropoffLat: <span class="num">25.1972</span>,
-      dropoffLng: <span class="num">55.2796</span>,
-      vehicleType: <span class="str">'economy'</span>,
-      regionCode: <span class="str">'AE'</span>,
-    })
-  }).<span class="fn">then</span>(r => r.<span class="fn">json</span>());
-
-console.<span class="fn">log</span>(<span class="str">`Fare: ${estimatedFare} ${currency}`</span>);
-<span class="cmt">// → "Fare: 34.50 AED"</span>
-<span class="cmt">// → Driver earns 31.05 AED (platform keeps 10%)</span></pre>
-    </div>
-    <div class="code-block" id="qs3">
-<pre><span class="cmt">// Book a ride (EV-preferred)</span>
-<span class="kw">const</span> ride = <span class="kw">await</span> fetch(<span class="str">'/api/rides'</span>, {
+    <div class="code-block" id="r2">
+<pre><span class="kw">const</span> ride = <span class="kw">await</span> fetch(<span class="str">'/api/partner/v1/agent/rides'</span>, {
   method: <span class="str">'POST'</span>,
-  headers: { ...headers, <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> },
+  headers: {
+    <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
+    <span class="str">'X-API-Key'</span>:    <span class="str">'tvny_live_xxxx'</span>,
+    <span class="str">'Idempotency-Key'</span>: crypto.<span class="fn">randomUUID</span>(),
+    <span class="str">'X-Agent-Id'</span>:    <span class="str">'my-assistant'</span>,
+  },
   body: <span class="fn">JSON.stringify</span>({
-    pickupLat: <span class="num">25.2048</span>,
-    pickupLng: <span class="num">55.2708</span>,
-    dropoffLat: <span class="num">25.1972</span>,
-    dropoffLng: <span class="num">55.2796</span>,
-    pickupAddress: <span class="str">'DIFC, Dubai'</span>,
-    dropoffAddress: <span class="str">'Dubai Mall'</span>,
-    paymentMethod: <span class="str">'wallet'</span>,
-    vehicleType: <span class="str">'economy'</span>,
-    evPreferred: <span class="kw">true</span>,     <span class="cmt">// Request EV specifically</span>
-    ridePriority: <span class="str">'fastest'</span>,
+    pickup:     { lat: <span class="num">25.2048</span>, lng: <span class="num">55.2708</span>, address: <span class="str">'Downtown Dubai'</span> },
+    dropoff:    { lat: <span class="num">25.2532</span>, lng: <span class="num">55.3657</span>, address: <span class="str">'Dubai Airport T1'</span> },
+    riderPhone: <span class="str">'+971501234567'</span>,
+    serviceTypeId: quote.options[<span class="num">0</span>].serviceTypeId, <span class="cmt">// optional</span>
   })
 }).<span class="fn">then</span>(r => r.<span class="fn">json</span>());
 
-<span class="cmt">// Poll for driver match</span>
-<span class="fn">setInterval</span>(() => <span class="fn">fetch</span>(<span class="str">`/api/rides/${ride.id}`</span>), <span class="num">3000</span>);</pre>
+<span class="cmt">// { rideId, status: 'pending', fare, currency,
+//   pickupOtp, trackingUrl, driver: { name, plate, etaMin } }</span></pre>
     </div>
-    <div class="code-block" id="qs4">
-<pre><span class="cmt">// Create a partner API key — any signed-in account, self-serve</span>
-<span class="kw">const</span> { key } = <span class="kw">await</span> fetch(<span class="str">'/api/api-keys'</span>, {
+    <div class="code-block" id="r3">
+<pre><span class="cmt">// Poll until driver accepts, then completed</span>
+<span class="kw">const</span> status = <span class="kw">await</span> fetch(
+  <span class="str">`/api/partner/v1/agent/rides/${ride.rideId}`</span>,
+  { headers: { <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span> } }
+).<span class="fn">then</span>(r => r.<span class="fn">json</span>());
+
+<span class="cmt">// { status, driver: { name, plate, lat, lng }, fare, receipt? }</span></pre>
+    </div>
+    <div class="code-block" id="r4">
+<pre><span class="cmt">// Register a webhook — events: ride.accepted, .arriving,
+// .started, .completed, .cancelled</span>
+<span class="kw">const</span> { secret } = <span class="kw">await</span> fetch(<span class="str">'/api/partner/v1/agent/webhooks'</span>, {
   method: <span class="str">'POST'</span>,
-  headers: { ...headers, <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> },
-  body: <span class="fn">JSON.stringify</span>({
-    name: <span class="str">'BYD Fleet Integration'</span>,
-    scopes: [
-      <span class="str">'fleet:read'</span>,
-      <span class="str">'hubs:read'</span>,
-      <span class="str">'demand:read'</span>,
-    ]
-  })
-}).<span class="fn">then</span>(r => r.<span class="fn">json</span>());
+  headers: { <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span>, <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> },
+  body: <span class="fn">JSON.stringify</span>({ url: <span class="str">'https://your-agent.example.com/hook'</span> })
+}).<span class="fn">then</span>(r => r.<span class="fn">json</span>());  <span class="cmt">// secret shown ONCE</span>
 
-<span class="cmt">// key = "tvny_live_ab12cd34ef56gh78..."</span>
-<span class="cmt">// Store this securely — shown only once! New keys start on the Free plan.</span>
+<span class="cmt">// Verify deliveries — Travony signs with HMAC-SHA256:</span>
+<span class="kw">const</span> [t, v1] = req.headers[<span class="str">'x-travony-signature'</span>]
+  .<span class="fn">split</span>(<span class="str">','</span>).<span class="fn">map</span>(p => p.<span class="fn">split</span>(<span class="str">'='</span>)[<span class="num">1</span>]);
+<span class="kw">const</span> expected = crypto.<span class="fn">createHmac</span>(<span class="str">'sha256'</span>, secret)
+  .<span class="fn">update</span>(<span class="str">`${t}.${req.body}`</span>).<span class="fn">digest</span>(<span class="str">'hex'</span>);
+<span class="kw">if</span> (expected !== v1) <span class="kw">return</span> res.<span class="fn">status</span>(<span class="num">403</span>).<span class="fn">end</span>();</pre>
+    </div>
+    <div class="code-block" id="r5">
+<pre><span class="cmt">// Completed rides carry an Ed25519-signed receipt</span>
+<span class="kw">const</span> r = <span class="kw">await</span> fetch(
+  <span class="str">`/api/partner/v1/agent/rides/${rideId}/receipt`</span>,
+  { headers: { <span class="str">'X-API-Key'</span>: <span class="str">'tvny_live_xxxx'</span> } }
+).<span class="fn">then</span>(r => r.<span class="fn">json</span>());
 
-<span class="cmt">// Use it in future requests:</span>
-fetch(<span class="str">'/api/partner/v1/hubs?evOnly=true'</span>, {
-  headers: { <span class="str">'X-API-Key'</span>: key }
-});
-
-<span class="cmt">// Check your usage & remaining quota any time:</span>
-<span class="kw">const</span> usage = <span class="kw">await</span> fetch(<span class="str">'/api/partner/usage'</span>, {
-  headers: { <span class="str">'X-API-Key'</span>: key }
-}).<span class="fn">then</span>(r => r.<span class="fn">json</span>());
-<span class="cmt">// → { plan: { name: 'Free' }, callsThisPeriod, remaining, rateLimitPerMin }</span></pre>
+<span class="cmt">// Verify offline — no Travony call needed:</span>
+<span class="kw">const</span> valid = crypto.<span class="fn">verify</span>(
+  <span class="kw">null</span>,
+  Buffer.<span class="fn">from</span>(r.canonical, <span class="str">'utf8'</span>),
+  crypto.<span class="fn">createPublicKey</span>(r.publicKey),
+  Buffer.<span class="fn">from</span>(r.signature, <span class="str">'base64'</span>)
+);
+<span class="cmt">// r.payload → { rideId, agentId, fare, currency, completedAt, blockchainHash }</span></pre>
     </div>
   </div>
 </section>
 
-<!-- API KEY SCOPES -->
-<section style="border-top: 1px solid var(--border)">
-  <div class="section-label">Partner API Keys</div>
+<!-- SCOPES -->
+<section>
+  <div class="section-label">API Key Scopes</div>
   <div class="section-title">Scope-based access control</div>
-  <div class="section-desc">Self-serve: any signed-in account can create keys. Each key is granted only the scopes it needs. Grant <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">fleet:read</code> for monitoring, add <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">rides:write</code> to dispatch programmatically. The legacy <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">ev-hubs:read</code> name still works and maps to <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">hubs:read</code>.</div>
-
-  <div class="code-section">
-    <table class="scopes-table">
+  <div class="section-desc">
+    Self-serve — any signed-in account can create keys. Grant only the scopes your agent needs.
+    The legacy <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">ev-hubs:read</code> name maps to <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">hubs:read</code>.
+  </div>
+  <div class="table-wrap">
+    <table>
       <thead>
         <tr>
           <th>Scope</th>
           <th>What it unlocks</th>
-          <th>Who needs it</th>
+          <th>Typical use</th>
         </tr>
       </thead>
       <tbody>
-        <tr><td>fleet:read</td><td>List and read the cars you onboarded (status, battery, stats, current ride)</td><td>Fleet operators, EV brands</td></tr>
-        <tr><td>fleet:write</td><td>Onboard cars and their owners under your account</td><td>Fleet management systems</td></tr>
-        <tr><td>rides:read</td><td>Read ride records and lifecycle status for your fleet</td><td>Analytics platforms, insurers</td></tr>
-        <tr><td>rides:write</td><td>Create rides and flip taxi mode on/off programmatically</td><td>Booking platforms, AV systems</td></tr>
-        <tr><td>hubs:read</td><td>EV charging hub network — locations, port availability, EV staging</td><td>EV manufacturers, charging operators</td></tr>
-        <tr><td>pricing:read</td><td>Dynamic fare quotes for a pickup/dropoff and vehicle type</td><td>Booking apps, aggregators</td></tr>
-        <tr><td>demand:read</td><td>EV demand signals and hub demand heatmap data</td><td>City planners, fleet optimizers</td></tr>
+        <tr><td>pricing:read</td><td>list_service_types, get_quote — no booking</td><td>Fare widgets, chatbot pre-checks</td></tr>
+        <tr><td>rides:read</td><td>get_ride_status — read any ride under this key</td><td>Status polling, analytics</td></tr>
+        <tr><td>rides:write</td><td>book_ride, cancel_ride</td><td>AI agents, booking integrations</td></tr>
+        <tr><td>fleet:read</td><td>List and read vehicles onboarded under this key</td><td>Fleet operators, EV brands</td></tr>
+        <tr><td>fleet:write</td><td>Onboard cars under this key</td><td>Fleet management systems</td></tr>
+        <tr><td>hubs:read</td><td>EV charging hub network — locations, port status</td><td>EV operators, charging apps</td></tr>
+        <tr><td>demand:read</td><td>EV demand signals and zone heatmaps</td><td>City planners, fleet optimizers</td></tr>
       </tbody>
     </table>
   </div>
 </section>
 
-<!-- PLANS & RATE LIMITS -->
-<section style="border-top: 1px solid var(--border)">
+<!-- PLANS -->
+<section>
   <div class="section-label">Plans &amp; Quotas</div>
-  <div class="section-title">Simple, usage-based pricing</div>
-  <div class="section-desc">Every key starts on <strong>Free</strong>. Upgrade any time from your account via Stripe Checkout. Each metered call counts against a monthly quota and a per-minute rate limit. Over the rate limit you get <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">429</code> with a <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">Retry-After</code> header; over the monthly quota you get <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">429 QUOTA_EXCEEDED</code>.</div>
-
-  <div class="code-section">
-    <table class="scopes-table">
+  <div class="section-title">Every key starts free</div>
+  <div class="section-desc">
+    Over the rate limit you get <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">429</code> with a
+    <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">Retry-After</code> header.
+    Every metered response includes <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">X-Quota-Remaining</code>.
+    Inspect usage with <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">GET /api/partner/usage</code>.
+  </div>
+  <div class="table-wrap">
+    <table>
       <thead>
-        <tr>
-          <th>Plan</th>
-          <th>Price</th>
-          <th>Monthly quota</th>
-          <th>Rate limit</th>
-        </tr>
+        <tr><th>Plan</th><th>Price</th><th>Monthly quota</th><th>Rate limit</th></tr>
       </thead>
       <tbody>
         <tr><td>Free</td><td>$0</td><td>1,000 calls</td><td>30 req/min</td></tr>
@@ -1278,119 +858,40 @@ fetch(<span class="str">'/api/partner/v1/hubs?evOnly=true'</span>, {
       </tbody>
     </table>
   </div>
-  <div class="section-desc" style="margin-top:16px">Every metered response includes <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">X-Quota-Limit</code>, <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">X-Quota-Remaining</code> and <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">X-RateLimit-Limit</code> headers. Inspect your consumption with <code style="font-family:monospace;background:var(--code-bg);padding:2px 6px;border-radius:4px;font-size:13px">GET /api/partner/usage</code>.</div>
 </section>
 
-<!-- USE CASES -->
-<section style="border-top: 1px solid var(--border)">
-  <div class="section-label">Use Cases</div>
-  <div class="section-title">Built for these partners</div>
-
-  <div class="use-cases">
-
-    <div class="use-case">
-      <div class="use-case-header">
-        <div class="use-case-icon" style="background:rgba(59,130,246,0.12)">🚗</div>
-        <div>
-          <h3>EV Car Brands (BYD, NIO, Xiaomi Auto)</h3>
-          <p>Register your fleet, get rides dispatched, earn revenue per trip</p>
-        </div>
-      </div>
-      <div class="use-case-body">
-        <div class="step"><div class="step-num">1</div><div class="step-content"><h4>Register as fleet_owner</h4><p>One account manages your entire vehicle catalog.</p></div></div>
-        <div class="step"><div class="step-num">2</div><div class="step-content"><h4>Bulk-register EVs via API</h4><p>POST each vehicle with isElectric: true. AI verifies photos automatically.</p></div></div>
-        <div class="step"><div class="step-num">3</div><div class="step-content"><h4>Read demand signals</h4><p>Use /openclaw/ev-demand-signals to see where riders want EVs most.</p></div></div>
-        <div class="step"><div class="step-num">4</div><div class="step-content"><h4>Weekly earnings settlement</h4><p>90% of fares go to your fleet wallet. Withdraw to bank or crypto.</p></div></div>
-      </div>
-    </div>
-
-    <div class="use-case">
-      <div class="use-case-header">
-        <div class="use-case-icon" style="background:rgba(16,185,129,0.12)">🏗️</div>
-        <div>
-          <h3>Charging Network Operators (ADNOC, DEWA)</h3>
-          <p>Monitor EV staging, optimize port utilization, read demand data</p>
-        </div>
-      </div>
-      <div class="use-case-body">
-        <div class="step"><div class="step-num">1</div><div class="step-content"><h4>Get API key with hubs:read + demand:read</h4><p>Read-only access to all EV hub intelligence.</p></div></div>
-        <div class="step"><div class="step-num">2</div><div class="step-content"><h4>Monitor port utilization live</h4><p>GET /openclaw/hubs/{id}/ev-status — charging, ready, departing counts.</p></div></div>
-        <div class="step"><div class="step-num">3</div><div class="step-content"><h4>Read demand forecasts</h4><p>Use EV demand signals to plan port expansion and pricing.</p></div></div>
-        <div class="step"><div class="step-num">4</div><div class="step-content"><h4>Fleet-wide staging view</h4><p>GET /openclaw/fleet/ev-staging shows every EV across all hubs.</p></div></div>
-      </div>
-    </div>
-
-    <div class="use-case">
-      <div class="use-case-header">
-        <div class="use-case-icon" style="background:rgba(139,92,246,0.12)">📱</div>
-        <div>
-          <h3>Third-Party Booking Apps</h3>
-          <p>Embed Travony ride-hailing into any mobile or web app</p>
-        </div>
-      </div>
-      <div class="use-case-body">
-        <div class="step"><div class="step-num">1</div><div class="step-content"><h4>Use the Rides + AI Pricing APIs</h4><p>Full ride lifecycle in your own app UI.</p></div></div>
-        <div class="step"><div class="step-num">2</div><div class="step-content"><h4>Show EV availability to users</h4><p>Filter rides by evPreferred to highlight green options.</p></div></div>
-        <div class="step"><div class="step-num">3</div><div class="step-content"><h4>Display blockchain verification</h4><p>Show riders a tamper-proof receipt via /blockchain/verify/{hash}.</p></div></div>
-        <div class="step"><div class="step-num">4</div><div class="step-content"><h4>Travony handles dispatch, payment, disputes</h4><p>You focus on UX. We handle the backend complexity.</p></div></div>
-      </div>
-    </div>
-
-    <div class="use-case">
-      <div class="use-case-header">
-        <div class="use-case-icon" style="background:rgba(245,158,11,0.12)">🏙️</div>
-        <div>
-          <h3>City Authorities & Urban Planners</h3>
-          <p>Mobility data, demand analytics, and EV infrastructure intelligence</p>
-        </div>
-      </div>
-      <div class="use-case-body">
-        <div class="step"><div class="step-num">1</div><div class="step-content"><h4>Read-only API key (demand:read, rides:read)</h4><p>No ride or fleet management access needed.</p></div></div>
-        <div class="step"><div class="step-num">2</div><div class="step-content"><h4>Demand heatmaps</h4><p>See which zones have supply/demand imbalances across the city.</p></div></div>
-        <div class="step"><div class="step-num">3</div><div class="step-content"><h4>EV adoption metrics</h4><p>Track EV demand signals to plan charging infrastructure.</p></div></div>
-        <div class="step"><div class="step-num">4</div><div class="step-content"><h4>Dispatch suggestions as policy data</h4><p>AI suggestions reveal where public transport needs to improve.</p></div></div>
-      </div>
-    </div>
-
-  </div>
-</section>
-
-<!-- CTA -->
+<!-- FINAL CTA -->
 <div class="cta-section">
   <h2>Ready to integrate?</h2>
-  <p>Start with the interactive docs — every endpoint is testable live, no setup required.</p>
-
+  <p>Create an API key, add two lines of MCP config, and your AI can book real rides in minutes.</p>
   <div class="cta-cards">
     <div class="cta-card">
-      <h4>Interactive API Docs</h4>
-      <p>Try every endpoint live in your browser. Built-in request builder with real responses.</p>
-      <br/>
-      <a class="btn btn-primary" href="/api/docs" target="_blank">Open Swagger UI</a>
+      <h4>Create API Key</h4>
+      <p>Any signed-in account can create partner keys self-serve. Free plan, no credit card.</p>
+      <button class="btn btn-primary" onclick="openKeyPanel()">Get Key</button>
     </div>
     <div class="cta-card">
-      <h4>Fleet Dashboard</h4>
-      <p>Log in to the fleet dashboard to manage your vehicles, drivers, and earnings visually.</p>
-      <br/>
-      <a class="btn btn-outline" href="/dashboard/fleet/login">Fleet Login</a>
+      <h4>Interactive REST Docs</h4>
+      <p>Try every endpoint live in your browser. Built-in request builder, real responses.</p>
+      <a class="btn btn-outline" href="/api/docs" target="_blank">Open Swagger</a>
     </div>
     <div class="cta-card">
-      <h4>Admin Console</h4>
-      <p>Verify vehicles, manage cities, resolve disputes, and monitor the full network.</p>
-      <br/>
-      <a class="btn btn-outline" href="/admin">Admin Panel</a>
+      <h4>OpenAPI Manifest</h4>
+      <p>Machine-readable tool manifest for custom MCP clients and automated integrations.</p>
+      <a class="btn btn-outline" href="/api/partner/v1/agent/openapi.json" target="_blank">openapi.json</a>
     </div>
   </div>
-
-  <p style="color:var(--text3);font-size:13px">Questions? Contact the team at <strong style="color:var(--text2)">api@travony.app</strong></p>
+  <p style="color:var(--text3);font-size:13px">Questions? <strong style="color:var(--text2)">api@travony.app</strong></p>
 </div>
 
 <!-- FOOTER -->
 <footer>
   <span>Travony Mobility Network &copy; 2026</span>
-  <span>API v1.0 &mdash; Powered by Express + Polygon Amoy + GPT-4o</span>
+  <span>MCP Protocol 2025-03-26 &mdash; API v1.0</span>
 </footer>
 
 <script>
+  /* ── Tab switcher for REST examples ──────────────────────────────── */
   function switchTab(btn, blockId) {
     const section = btn.closest('.code-section');
     section.querySelectorAll('.code-tab').forEach(t => t.classList.remove('active'));
@@ -1398,6 +899,204 @@ fetch(<span class="str">'/api/partner/v1/hubs?evOnly=true'</span>, {
     btn.classList.add('active');
     document.getElementById(blockId).classList.add('active');
   }
+
+  /* ── Copy code blocks ────────────────────────────────────────────── */
+  function copyCode(btn, blockId) {
+    const pre = document.getElementById(blockId);
+    navigator.clipboard.writeText(pre ? pre.innerText : '').then(() => {
+      btn.textContent = 'Copied!'; btn.classList.add('copied');
+      setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 2000);
+    }).catch(() => {
+      btn.textContent = 'Failed';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+    });
+  }
+
+  /* ── Inline API key creation panel ──────────────────────────────── */
+  let _kpToken = null;   // session token once verified
+
+  const TRAVONY_TOKEN_KEY = 'travonyWebToken';
+
+  async function openKeyPanel() {
+    const overlay = document.getElementById('key-panel-overlay');
+    overlay.style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+
+    // Already have a token in memory — go straight to configure
+    if (_kpToken) { kpShowStep('create'); return; }
+
+    // Check if a previously-verified token is still valid
+    kpShowStep('checking');
+    const stored = localStorage.getItem(TRAVONY_TOKEN_KEY);
+    if (stored) {
+      try {
+        const r = await fetch('/api/auth/me', {
+          headers: { 'Authorization': 'Bearer ' + stored },
+        });
+        if (r.ok) {
+          _kpToken = stored;
+          kpShowStep('create');
+          setTimeout(() => { const el = document.getElementById('kp-name'); if (el) el.focus(); }, 80);
+          return;
+        }
+      } catch (_) {}
+      localStorage.removeItem(TRAVONY_TOKEN_KEY);
+    }
+
+    // Not logged in — show phone/OTP login flow
+    kpShowStep('phone');
+    setTimeout(() => { const el = document.getElementById('kp-phone'); if (el) el.focus(); }, 80);
+  }
+
+  function closeKeyPanel() {
+    document.getElementById('key-panel-overlay').style.display = 'none';
+    document.body.style.overflow = '';
+  }
+
+  function kpShowStep(step) {
+    ['checking','phone','otp','create','done'].forEach(s => {
+      const el = document.getElementById('kp-step-' + s);
+      if (el) el.style.display = s === step ? '' : 'none';
+    });
+  }
+
+  function kpErr(id, msg) {
+    const el = document.getElementById(id);
+    el.textContent = msg; el.style.display = msg ? '' : 'none';
+  }
+
+  function kpSetLoading(btnId, loading) {
+    const btn = document.getElementById(btnId) ||
+      document.querySelector('#kp-step-' + btnId + ' .btn-primary');
+    if (!btn) return;
+    btn.disabled = loading;
+    btn.style.opacity = loading ? '.6' : '1';
+  }
+
+  async function sendOtp() {
+    const phone = (document.getElementById('kp-phone').value || '').trim();
+    kpErr('kp-phone-err', '');
+    if (!phone) { kpErr('kp-phone-err', 'Enter your phone number (e.g. +971501234567)'); return; }
+
+    const sendBtn = document.querySelector('#kp-step-phone .btn-primary');
+    sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
+    try {
+      const res = await fetch('/api/auth/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        kpErr('kp-phone-err', body.message || body.error || 'Could not send code — check the number.');
+      } else {
+        document.getElementById('kp-otp-hint').textContent = 'We sent a code to ' + phone + '.';
+        document.getElementById('kp-otp').value = '';
+        kpErr('kp-otp-err', '');
+        kpShowStep('otp');
+        setTimeout(() => document.getElementById('kp-otp').focus(), 80);
+      }
+    } catch { kpErr('kp-phone-err', 'Network error — please try again.'); }
+    finally { sendBtn.disabled = false; sendBtn.textContent = 'Send code'; }
+  }
+
+  async function verifyOtp() {
+    const phone = (document.getElementById('kp-phone').value || '').trim();
+    const code  = (document.getElementById('kp-otp').value || '').trim();
+    kpErr('kp-otp-err', '');
+    if (!code) { kpErr('kp-otp-err', 'Enter the 6-digit code.'); return; }
+
+    const verifyBtn = document.querySelector('#kp-step-otp .btn-primary');
+    verifyBtn.disabled = true; verifyBtn.textContent = 'Verifying…';
+    try {
+      const res = await fetch('/api/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, otp: code }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        kpErr('kp-otp-err', body.message || body.error || 'Invalid code — try again.');
+      } else if (body.isNewUser) {
+        // First-time phone — silently create an account then proceed
+        verifyBtn.textContent = 'Creating account…';
+        const regRes = await fetch('/api/auth/complete-registration', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionToken: body.sessionToken }),
+        });
+        const regBody = await regRes.json().catch(() => ({}));
+        if (!regRes.ok) {
+          kpErr('kp-otp-err', regBody.message || 'Could not create account — please try again.');
+        } else {
+          _kpToken = regBody.token;
+          try { localStorage.setItem(TRAVONY_TOKEN_KEY, regBody.token); } catch (_) {}
+          kpShowStep('create');
+          setTimeout(() => { const el = document.getElementById('kp-name'); if (el) el.focus(); }, 80);
+        }
+      } else {
+        _kpToken = body.token;
+        try { localStorage.setItem(TRAVONY_TOKEN_KEY, body.token); } catch (_) {}
+        kpShowStep('create');
+        setTimeout(() => { const el = document.getElementById('kp-name'); if (el) el.focus(); }, 80);
+      }
+    } catch { kpErr('kp-otp-err', 'Network error — please try again.'); }
+    finally { verifyBtn.disabled = false; verifyBtn.textContent = 'Verify'; }
+  }
+
+  async function createKey() {
+    const name = (document.getElementById('kp-name').value || '').trim();
+    kpErr('kp-create-err', '');
+    if (!name) { kpErr('kp-create-err', 'Give your key a name.'); return; }
+    const scopes = Array.from(
+      document.querySelectorAll('#kp-step-create input[type=checkbox]:checked')
+    ).map(cb => cb.value);
+    if (!scopes.length) { kpErr('kp-create-err', 'Select at least one scope.'); return; }
+
+    const createBtn = document.querySelector('#kp-step-create .btn-primary');
+    createBtn.disabled = true; createBtn.textContent = 'Creating…';
+    try {
+      const res = await fetch('/api/api-keys', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + _kpToken,
+        },
+        body: JSON.stringify({ name, scopes }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status === 401) {
+          _kpToken = null; kpShowStep('phone');
+          kpErr('kp-phone-err', 'Session expired — please log in again.');
+        } else {
+          kpErr('kp-create-err', body.error || body.message || 'Could not create key.');
+        }
+      } else {
+        document.getElementById('kp-key-value').textContent = body.key;
+        kpShowStep('done');
+      }
+    } catch { kpErr('kp-create-err', 'Network error — please try again.'); }
+    finally { createBtn.disabled = false; createBtn.textContent = 'Create key'; }
+  }
+
+  function copyKeyValue() {
+    const key = (document.getElementById('kp-key-value').textContent || '').trim();
+    navigator.clipboard.writeText(key).then(() => {
+      const btn = document.getElementById('kp-copy-key');
+      btn.textContent = 'Copied!'; btn.style.color = 'var(--green)';
+      setTimeout(() => { btn.textContent = 'Copy'; btn.style.color = ''; }, 2000);
+    });
+  }
+
+  /* Close panel on overlay click */
+  document.getElementById('key-panel-overlay').addEventListener('click', function(e) {
+    if (e.target === this) closeKeyPanel();
+  });
+  /* Close on Escape */
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeKeyPanel();
+  });
 </script>
 
 </body>

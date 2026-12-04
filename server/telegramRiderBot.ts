@@ -99,8 +99,20 @@ interface RiderSession {
   pendingAction?: PendingAction;
   pickup?: { lat: number; lng: number; address: string };
   destination?: { lat: number; lng: number; address: string };
+  // Candidate pickups shown after an ambiguous spoken "from" place.
+  pickupCandidates?: { lat: number; lng: number; address: string }[];
   // Candidate destinations shown for the rider to pick from after a typed search.
   destCandidates?: { lat: number; lng: number; address: string }[];
+  // Spoken route parts survive account linking as plain JSON-safe strings.
+  pendingSpokenPickup?: string;
+  // A destination the rider spoke ("take me to Dubai Mall") before their pickup
+  // was known. Persisted as a plain string so it survives a restart; the moment
+  // the rider shares their pickup location we resolve and continue immediately
+  // instead of asking them to type the destination again.
+  pendingSpokenDest?: string;
+  // Price-oracle route state uses the same explicit place pickers as booking.
+  pendingPriceDest?: string;
+  awaitingPriceDestination?: boolean;
   distanceKm?: number;
   estimates?: { id: string; type: string; label: string; fare: number }[];
   chosen?: { id: string; type: string; label: string; fare: number };
@@ -525,15 +537,115 @@ async function startBooking(chatId: number, session: RiderSession): Promise<void
   session.step = "awaiting_pickup";
   session.pickup = undefined;
   session.destination = undefined;
+  session.pickupCandidates = undefined;
   session.destCandidates = undefined;
   session.estimates = undefined;
   session.chosen = undefined;
   session.paymentMethod = undefined;
+  session.pendingSpokenPickup = undefined;
+  session.pendingSpokenDest = undefined;
+  session.pendingPriceDest = undefined;
+  session.awaitingPriceDestination = undefined;
   await sendTelegramMessage(
     chatId,
     "<b>Step 1 of 3</b>\nTap the button below to share where you'd like to be picked up.",
     { reply_markup: sharePickupKeyboard } as any,
   );
+}
+
+// Begin booking from a spoken/typed booking phrase ("take me to Dubai Mall
+// from the Marina"), retaining whatever the rider already told us instead of
+// restarting the generic step-by-step flow. A spoken pickup is resolved against
+// the shared place search; when it's missing we remember the spoken destination
+// and ask only for the pickup location — the moment it's shared we resume with
+// the destination automatically (see handleLocation). Returns a short line for
+// the voice reply. Server-authoritative pricing, car/payment/confirm and the
+// explicit ambiguous-place picker are all preserved because destinations still
+// flow through resolveSpokenDestination → setTelegramDestination → showCarTypes.
+async function startVoiceBooking(
+  chatId: number,
+  session: RiderSession,
+  fromText: string | undefined,
+  toText: string | undefined,
+): Promise<string> {
+  // Reset any half-finished quote/selection so we don't mix routes, but keep
+  // the parsed intent below.
+  session.destination = undefined;
+  session.pickupCandidates = undefined;
+  session.destCandidates = undefined;
+  session.estimates = undefined;
+  session.chosen = undefined;
+  session.paymentMethod = undefined;
+  session.pendingSpokenPickup = undefined;
+  session.pendingSpokenDest = undefined;
+  session.pendingPriceDest = undefined;
+  session.awaitingPriceDestination = undefined;
+
+  // Resolve a spoken pickup if one was given; fall back to any session pickup.
+  // Several matches are never collapsed to the geocoder's first hit.
+  let pickup = session.pickup;
+  if (fromText) {
+    const matches = await searchAddresses(fromText, session.pickup, 5);
+    if (matches.length === 1) {
+      pickup = matches[0];
+    } else if (matches.length > 1) {
+      session.pickup = undefined;
+      session.pendingSpokenDest = toText;
+      session.step = "awaiting_pickup";
+      await offerPickupChoices(chatId, session, matches);
+      return "I found a few pickup matches. Tap the correct one.";
+    } else {
+      await sendTelegramMessage(
+        chatId,
+        `I couldn't place "${escapeHtmlLite(fromText)}" as your pickup. Tap the button to share where you are.`,
+        { reply_markup: sharePickupKeyboard } as any,
+      );
+      pickup = undefined;
+    }
+  }
+
+  if (!pickup) {
+    // Pickup unknown: remember the spoken destination and ask for the pickup
+    // location. handleLocation resumes with the destination immediately.
+    session.pickup = undefined;
+    session.step = "awaiting_pickup";
+    if (toText) {
+      session.pendingSpokenDest = toText;
+      const reply = `Got it — heading to ${toText}. First, tap the button to share your pickup location.`;
+      await sendTelegramMessage(
+        chatId,
+        `Got it — heading to <b>${escapeHtmlLite(toText)}</b>. First, tap the button to share your pickup location.`,
+        { reply_markup: sharePickupKeyboard } as any,
+      );
+      return reply;
+    }
+    const reply = "Let's book your ride. Tap the button to share your pickup location.";
+    await sendTelegramMessage(
+      chatId,
+      "<b>Step 1 of 3</b>\nTap the button below to share where you'd like to be picked up.",
+      { reply_markup: sharePickupKeyboard } as any,
+    );
+    return reply;
+  }
+
+  session.pickup = pickup;
+
+  if (!toText) {
+    // Pickup known but no destination spoken: ask for it (typed/pin).
+    session.step = "awaiting_destination";
+    const reply = "Where are you heading? Tell me your destination.";
+    await sendTelegramMessage(
+      chatId,
+      "<b>Step 2 of 3</b>\nWhere to? Type your destination (e.g. \"Dubai Mall\") and I'll show matching spots to pick from.",
+      { reply_markup: removeKeyboard } as any,
+    );
+    return reply;
+  }
+
+  // Both known: resolve the destination now (auto-set / ambiguous choice).
+  session.step = "awaiting_destination";
+  await resolveSpokenDestination(chatId, session, toText);
+  return "Finding your ride now.";
 }
 
 async function promptLink(
@@ -841,6 +953,35 @@ async function setTelegramDestination(
   await showCarTypes(chatId, session);
 }
 
+// Resolve a spoken/typed destination string against the shared place search
+// (biased to the rider's pickup) and advance the booking. Reuses the exact same
+// autocomplete rules as the typed destination step: exactly one match → auto-set
+// and move to car types; several → ask one focused choice via persisted
+// candidates; none → ask the rider to retype or drop a pin. Requires the pickup
+// to already be known.
+async function resolveSpokenDestination(
+  chatId: number,
+  session: RiderSession,
+  destText: string,
+): Promise<void> {
+  if (!session.pickup) return;
+  await sendTelegramMessage(chatId, "Searching the map for that destination...");
+  const matches = await searchAddresses(destText, session.pickup, 5);
+  if (matches.length === 0) {
+    session.step = "awaiting_destination";
+    await sendTelegramMessage(
+      chatId,
+      `I couldn't find "${escapeHtmlLite(destText)}" on the map. Type where you're going (add the city or area), or share it as a location: tap the attachment (clip) icon, choose Location, and send the spot.`,
+    );
+    return;
+  }
+  if (matches.length === 1) {
+    await setTelegramDestination(chatId, session, matches[0]);
+    return;
+  }
+  await offerDestinationChoices(chatId, session, matches);
+}
+
 // Present the matching map places so the rider taps the exact destination.
 async function offerDestinationChoices(
   chatId: number,
@@ -856,6 +997,36 @@ async function offerDestinationChoices(
   await sendTelegramMessage(
     chatId,
     "<b>Step 2 of 3</b>\nHere are the closest matches on the map. Tap the one you're heading to:",
+    { reply_markup: { inline_keyboard: buttons } } as any,
+  );
+}
+
+// Present ambiguous spoken pickup matches. The destination stays persisted so
+// choosing one resumes the route without restarting the booking flow.
+async function offerPickupChoices(
+  chatId: number,
+  session: RiderSession,
+  candidates: { lat: number; lng: number; address: string }[],
+): Promise<void> {
+  session.pickupCandidates = candidates;
+  const buttons = candidates.map((candidate, index) => [
+    {
+      text:
+        candidate.address.length > 60
+          ? `${candidate.address.slice(0, 57)}...`
+          : candidate.address,
+      callback_data: `r:pickup:${index}`,
+    },
+  ]);
+  buttons.push([
+    {
+      text: "None of these — share my location",
+      callback_data: "r:pickup:retry",
+    },
+  ]);
+  await sendTelegramMessage(
+    chatId,
+    "<b>Choose your pickup</b>\nI found a few matching places. Tap the exact one:",
     { reply_markup: { inline_keyboard: buttons } } as any,
   );
 }
@@ -938,7 +1109,15 @@ async function handleContact(chatId: number, message: any, firstName: string): P
   } else if (action === "hubs") {
     await startHubBrowse(chatId, session);
   } else if (action === "book") {
-    await startBooking(chatId, session);
+    // Spoken pickup + destination survive account linking and resume the same
+    // conversational route instead of restarting the generic booking wizard.
+    const spokenPickup = session.pendingSpokenPickup;
+    const spokenDest = session.pendingSpokenDest;
+    if (spokenPickup || spokenDest) {
+      await startVoiceBooking(chatId, session, spokenPickup, spokenDest);
+    } else {
+      await startBooking(chatId, session);
+    }
   } else {
     await sendTelegramMessage(chatId, riderWelcome(user.name), {
       reply_markup: mainMenuKeyboard,
@@ -956,8 +1135,28 @@ async function handleLocation(chatId: number, message: any): Promise<boolean> {
       const resolved = await reverseGeocode(loc.lat, loc.lng);
       if (resolved) loc.address = resolved;
     }
+    session.pickupCandidates = undefined;
+    session.pendingSpokenPickup = undefined;
     session.pickup = loc;
     session.step = "awaiting_destination";
+    if (session.pendingPriceDest) {
+      await handlePriceIntent(
+        chatId,
+        session,
+        undefined,
+        session.pendingPriceDest,
+      );
+      return true;
+    }
+    // If the rider spoke their destination before we knew their pickup, resume
+    // it now instead of asking them to repeat it. The picker still fires when
+    // the search is ambiguous, preserving explicit place selection.
+    const spokenDest = session.pendingSpokenDest;
+    if (spokenDest) {
+      session.pendingSpokenDest = undefined;
+      await resolveSpokenDestination(chatId, session, spokenDest);
+      return true;
+    }
     await sendTelegramMessage(
       chatId,
       "<b>Step 2 of 3</b>\nNow your destination. Just type where you're going (e.g. \"Dubai Mall\") and I'll show you matching spots on the map to pick from.\n\nPrefer to drop a pin? Tap the attachment (clip) icon, choose <b>Location</b>, and send a spot.",
@@ -976,7 +1175,13 @@ async function handleLocation(chatId: number, message: any): Promise<boolean> {
       const resolved = await reverseGeocode(loc.lat, loc.lng);
       if (resolved) loc.address = resolved;
     }
-    await setTelegramDestination(chatId, session, loc);
+    if (session.awaitingPriceDestination) {
+      session.destination = loc;
+      session.destCandidates = undefined;
+      await completePriceIntent(chatId, session, session.pickup, loc);
+    } else {
+      await setTelegramDestination(chatId, session, loc);
+    }
     return true;
   }
 
@@ -1976,7 +2181,68 @@ async function handleRiderCallback(chatId: number, data: string, firstName: stri
       await sendTelegramMessage(chatId, "That option expired. Please type your destination again.");
       return true;
     }
-    await setTelegramDestination(chatId, session, choice);
+    if (session.awaitingPriceDestination) {
+      session.destination = choice;
+      session.destCandidates = undefined;
+      await completePriceIntent(chatId, session, session.pickup, choice);
+    } else {
+      await setTelegramDestination(chatId, session, choice);
+    }
+    return true;
+  }
+
+  if (data.startsWith("r:pickup:")) {
+    const rest = data.slice("r:pickup:".length);
+    if (rest === "retry") {
+      session.pickupCandidates = undefined;
+      session.step = "awaiting_pickup";
+      await sendTelegramMessage(
+        chatId,
+        "No problem — tap below to share your exact pickup location.",
+        { reply_markup: sharePickupKeyboard } as any,
+      );
+      return true;
+    }
+    const index = parseInt(rest, 10);
+    const choice = !Number.isNaN(index)
+      ? session.pickupCandidates?.[index]
+      : undefined;
+    if (!choice) {
+      session.step = "awaiting_pickup";
+      await sendTelegramMessage(
+        chatId,
+        "That option expired. Tap below to share your pickup location.",
+        { reply_markup: sharePickupKeyboard } as any,
+      );
+      return true;
+    }
+    session.pickup = choice;
+    session.pickupCandidates = undefined;
+    session.step = "awaiting_destination";
+    await sendTelegramMessage(
+      chatId,
+      `Pickup set: <b>${escapeHtmlLite(choice.address)}</b>`,
+    );
+    if (session.pendingPriceDest) {
+      await handlePriceIntent(
+        chatId,
+        session,
+        undefined,
+        session.pendingPriceDest,
+      );
+      return true;
+    }
+    const spokenDest = session.pendingSpokenDest;
+    if (spokenDest) {
+      session.pendingSpokenDest = undefined;
+      await resolveSpokenDestination(chatId, session, spokenDest);
+    } else {
+      await sendTelegramMessage(
+        chatId,
+        "<b>Step 2 of 3</b>\nWhere are you heading? Type your destination.",
+        { reply_markup: removeKeyboard } as any,
+      );
+    }
     return true;
   }
 
@@ -2024,10 +2290,15 @@ async function handleRiderCallback(chatId: number, data: string, firstName: stri
     session.step = undefined;
     session.pickup = undefined;
     session.destination = undefined;
+    session.pickupCandidates = undefined;
     session.destCandidates = undefined;
     session.estimates = undefined;
     session.chosen = undefined;
     session.paymentMethod = undefined;
+    session.pendingSpokenPickup = undefined;
+    session.pendingSpokenDest = undefined;
+    session.pendingPriceDest = undefined;
+    session.awaitingPriceDestination = undefined;
     await sendTelegramMessage(chatId, "Booking cancelled. Type /book whenever you're ready.", {
       reply_markup: removeKeyboard,
     } as any);
@@ -2087,33 +2358,12 @@ function ridePageUrlFor(pickup: { lat: number; lng: number; address: string }, d
  * route" continues straight into car selection. Returns the card text (for
  * voice replies) or null when it couldn't answer.
  */
-async function handlePriceIntent(
+async function completePriceIntent(
   chatId: number,
   session: RiderSession,
-  from: string | undefined,
-  to: string,
+  pickup: { lat: number; lng: number; address: string },
+  dest: { lat: number; lng: number; address: string },
 ): Promise<string | null> {
-  let pickup: { lat: number; lng: number; address: string } | null = null;
-  if (from) {
-    pickup = (await brain.searchPlaces(from, session.pickup, 1))[0] || null;
-    if (!pickup) {
-      await sendTelegramMessage(chatId, `I couldn't find "${escapeHtmlLite(from)}" on the map. Try a landmark or a fuller address.`);
-      return null;
-    }
-  } else if (session.pickup) {
-    pickup = session.pickup;
-  } else {
-    await sendTelegramMessage(
-      chatId,
-      `Where from? Ask like: <i>How much from Dubai Mall to ${escapeHtmlLite(to)}</i> — or type /book and share your location.`,
-    );
-    return null;
-  }
-  const dest = (await brain.searchPlaces(to, pickup, 1))[0];
-  if (!dest) {
-    await sendTelegramMessage(chatId, `I couldn't find "${escapeHtmlLite(to)}" on the map. Try a landmark or a fuller address.`);
-    return null;
-  }
   const quote = await brain.getQuote(pickup, dest);
   if (quote.estimates.length === 0) {
     await sendTelegramMessage(chatId, "I couldn't price that route right now — please try again in a minute.");
@@ -2128,6 +2378,11 @@ async function handlePriceIntent(
   session.regionCode = quote.regionCode;
   session.currency = quote.currency;
   session.feePercent = quote.feePercent;
+  session.step = undefined;
+  session.pendingPriceDest = undefined;
+  session.awaitingPriceDestination = undefined;
+  session.pickupCandidates = undefined;
+  session.destCandidates = undefined;
   await sendTelegramMessage(chatId, escapeHtmlLite(card), {
     reply_markup: {
       inline_keyboard: [
@@ -2139,18 +2394,79 @@ async function handlePriceIntent(
   return card;
 }
 
+async function handlePriceIntent(
+  chatId: number,
+  session: RiderSession,
+  from: string | undefined,
+  to: string,
+): Promise<string | null> {
+  session.pendingPriceDest = to;
+  let pickup: { lat: number; lng: number; address: string } | null = null;
+  if (from) {
+    const pickupMatches = await brain.searchPlaces(from, session.pickup, 5);
+    if (pickupMatches.length === 0) {
+      await sendTelegramMessage(chatId, `I couldn't find "${escapeHtmlLite(from)}" on the map. Try a landmark or a fuller address.`);
+      return null;
+    }
+    if (pickupMatches.length > 1) {
+      await offerPickupChoices(chatId, session, pickupMatches);
+      return null;
+    }
+    pickup = pickupMatches[0];
+  } else if (session.pickup) {
+    pickup = session.pickup;
+  } else {
+    session.step = "awaiting_pickup";
+    await sendTelegramMessage(
+      chatId,
+      `Where from? Share your pickup location, then I'll price the ride to <b>${escapeHtmlLite(to)}</b>.`,
+      { reply_markup: sharePickupKeyboard } as any,
+    );
+    return null;
+  }
+
+  const destinationMatches = await brain.searchPlaces(to, pickup, 5);
+  if (destinationMatches.length === 0) {
+    await sendTelegramMessage(chatId, `I couldn't find "${escapeHtmlLite(to)}" on the map. Try a landmark or a fuller address.`);
+    return null;
+  }
+  session.pickup = pickup;
+  if (destinationMatches.length > 1) {
+    session.awaitingPriceDestination = true;
+    await offerDestinationChoices(chatId, session, destinationMatches);
+    return null;
+  }
+  return completePriceIntent(chatId, session, pickup, destinationMatches[0]);
+}
+
 /** Price card posted into a group chat, with a "book privately" deep link. */
 async function handleGroupPrice(gid: number, from: string, to: string): Promise<void> {
-  const pickup = (await brain.searchPlaces(from, undefined, 1))[0];
-  if (!pickup) {
+  const pickupMatches = await brain.searchPlaces(from, undefined, 5);
+  if (pickupMatches.length === 0) {
     await sendTelegramMessage(gid, `I couldn't find "${escapeHtmlLite(from)}" on the map.`);
     return;
   }
-  const dest = (await brain.searchPlaces(to, pickup, 1))[0];
-  if (!dest) {
+  if (pickupMatches.length > 1) {
+    await sendTelegramMessage(
+      gid,
+      `I found several pickup matches. Please repeat the price request with one of these:\n${pickupMatches.map((place, index) => `${index + 1}. ${escapeHtmlLite(place.address)}`).join("\n")}`,
+    );
+    return;
+  }
+  const pickup = pickupMatches[0];
+  const destinationMatches = await brain.searchPlaces(to, pickup, 5);
+  if (destinationMatches.length === 0) {
     await sendTelegramMessage(gid, `I couldn't find "${escapeHtmlLite(to)}" on the map.`);
     return;
   }
+  if (destinationMatches.length > 1) {
+    await sendTelegramMessage(
+      gid,
+      `I found several destination matches. Please repeat the price request with one of these:\n${destinationMatches.map((place, index) => `${index + 1}. ${escapeHtmlLite(place.address)}`).join("\n")}`,
+    );
+    return;
+  }
+  const dest = destinationMatches[0];
   const quote = await brain.getQuote(pickup, dest);
   if (quote.estimates.length === 0) {
     await sendTelegramMessage(gid, "Couldn't price that route right now — try again in a minute.");
@@ -2266,14 +2582,18 @@ async function handleRiderVoice(chatId: number, message: any, firstName: string)
       spokenReply = n > 0 ? "Your ride is cancelled." : "You have no active ride to cancel.";
       await sendTelegramMessage(chatId, spokenReply);
     } else if (intent.kind === "book") {
-      spokenReply = "Let's book your ride — I've started the booking below.";
-      await sendTelegramMessage(chatId, spokenReply);
       const user = await getUserByChatId(chatId);
       if (!user) {
+        spokenReply = "Let's book your ride — first I need to set up your profile.";
+        await sendTelegramMessage(chatId, spokenReply);
+        // Remember both spoken route parts through account linking so the rider
+        // never has to repeat either one.
+        if (intent.from) session.pendingSpokenPickup = intent.from;
+        if (intent.to) session.pendingSpokenDest = intent.to;
         await promptLink(chatId, session, "book");
       } else {
         session.userId = user.id;
-        await startBooking(chatId, session);
+        spokenReply = await startVoiceBooking(chatId, session, intent.from, intent.to);
       }
     } else {
       spokenReply = "I can help with prices, bookings, ride status and cancelling. Try: how much from Dubai Mall to the airport.";
@@ -2576,7 +2896,12 @@ async function handleRiderUpdateInner(update: any): Promise<boolean> {
       return true;
     }
     if (matches.length === 1) {
-      await setTelegramDestination(chatId, session, matches[0]);
+      if (session.awaitingPriceDestination) {
+        session.destination = matches[0];
+        await completePriceIntent(chatId, session, session.pickup, matches[0]);
+      } else {
+        await setTelegramDestination(chatId, session, matches[0]);
+      }
       return true;
     }
     await offerDestinationChoices(chatId, session, matches);

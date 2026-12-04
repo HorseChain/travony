@@ -20,6 +20,7 @@ import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
 import { apiRequest } from "@/lib/query-client";
 import { loadAgoraRtc, agoraNativeAvailable } from "@/lib/agoraNative";
+import { trackFunnel, deviceInfo } from "@/lib/funnel";
 import { useStreamChannel, StreamTokenBundle, StreamEvent } from "@/hooks/useStreamChannel";
 import {
   ViewerCountChip,
@@ -307,9 +308,14 @@ export default function GoLiveScreen() {
     let nativeFailureCode: number | undefined;
     let nativeFailureStage = "init_failed";
     let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+    const attemptStartedAt = Date.now();
+    trackFunnel("driver", "host_go_live_attempted", postRef.current?.id ?? null, {});
     const report = (stage: string, code?: number) => {
       const id = postRef.current?.id;
       if (!id) return;
+      if (stage !== "joining" && stage !== "joined") {
+        trackFunnel("driver", "stream_failed", id, { error_code: code ?? stage, reason: stage });
+      }
       apiRequest(`/api/agora/streams/${id}/diagnostic`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -383,6 +389,12 @@ export default function GoLiveScreen() {
             report("camera_error", reason);
             bail(`Camera could not start (${reason}). Please try again.`);
           } else if (state === 2 && !terminal) {
+            if (!firstFrameEncoded) {
+              trackFunnel("driver", "host_first_frame_published", postRef.current?.id ?? null, {
+                ...deviceInfo(),
+                ttf_ms: Date.now() - attemptStartedAt,
+              });
+            }
             firstFrameEncoded = true;
             if (joined) showConnectionStep("Publishing video…");
             markReadyWhenVideoWorks();
@@ -415,6 +427,7 @@ export default function GoLiveScreen() {
               }
             }
           } else if (state === 1 || state === 4) {
+            if (state === 4) trackFunnel("driver", "stream_reconnect", postRef.current?.id ?? null, { reason });
             setPublishing(false); // dropped → "reconnecting" badge
           }
           // state 2 (CONNECTING): leave the indicator as-is until resolved

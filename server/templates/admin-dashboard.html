@@ -665,6 +665,15 @@
         </svg>
         Ghost Mode
       </a>
+      <a href="#" class="nav-item" data-section="driver-leads">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+          <line x1="19" y1="8" x2="19" y2="14"></line>
+          <line x1="22" y1="11" x2="16" y2="11"></line>
+        </svg>
+        Driver Leads
+      </a>
     </nav>
     
     <nav class="nav-section" style="margin-top: auto;">
@@ -1229,6 +1238,73 @@
       </div>
     </section>
 
+    <!-- ── Driver Leads ─────────────────────────────────────────────────── -->
+    <section id="driver-leads" class="section">
+      <div class="header">
+        <h1 class="page-title">Driver Recruitment Leads</h1>
+        <button class="btn btn-secondary" onclick="loadDriverLeads()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          Refresh
+        </button>
+      </div>
+
+      <!-- Funnel stats -->
+      <div class="stats-grid" id="leads-stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Total Leads</div>
+          <div class="stat-value" id="leads-total">–</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Contacted</div>
+          <div class="stat-value" id="leads-contacted">–</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Joined</div>
+          <div class="stat-value" id="leads-joined">–</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Conversion Rate</div>
+          <div class="stat-value" id="leads-rate">–</div>
+        </div>
+      </div>
+
+      <!-- Upload form -->
+      <div class="card" style="padding: 24px; margin-top: 24px;">
+        <h3 style="margin-bottom: 8px;">Upload leads</h3>
+        <p style="color: var(--text-secondary); font-size: 13px; margin-bottom: 16px;">
+          Paste phone numbers (one per line, E.164 format like +97150…). Duplicates are silently skipped.
+        </p>
+        <textarea id="leads-input" rows="6" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px; font-family:monospace; resize:vertical;" placeholder="+97150XXXXXXX&#10;+9715XXXXXXXX&#10;+8801XXXXXXXXX"></textarea>
+        <div style="display:flex; align-items:center; gap:12px; margin-top:12px;">
+          <button class="btn btn-primary" onclick="uploadLeads()">Upload numbers</button>
+          <span id="leads-upload-result" style="font-size:13px; color:var(--text-secondary);"></span>
+        </div>
+      </div>
+
+      <!-- Recent leads table -->
+      <div class="card" style="padding: 24px; margin-top: 24px;">
+        <h3 style="margin-bottom: 16px;">Recent leads</h3>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Phone</th>
+                <th>Name</th>
+                <th>Source</th>
+                <th>Status</th>
+                <th>Outreaches</th>
+                <th>Last Outreach</th>
+                <th>Added</th>
+              </tr>
+            </thead>
+            <tbody id="leads-table">
+              <tr><td colspan="7" style="text-align:center;color:var(--text-secondary);">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="settings" class="section">
       <div class="header">
         <h1 class="page-title">Settings</h1>
@@ -1359,6 +1435,7 @@
         if (section === 'revenue') loadRevenueStats();
         if (section === 'truth-engine') loadTruthStats();
         if (section === 'ghost-mode') loadGhostStats();
+        if (section === 'driver-leads') loadDriverLeads();
       });
     });
     
@@ -1851,6 +1928,78 @@
         }
       } catch (err) {
         console.error('Failed to load ghost stats:', err);
+      }
+    }
+
+    // ── Driver Leads ──────────────────────────────────────────────────────
+    async function loadDriverLeads() {
+      document.getElementById('leads-table').innerHTML =
+        '<tr><td colspan="7" style="text-align:center;color:var(--text-secondary);">Loading…</td></tr>';
+      try {
+        const resp = await apiCall(`${API_BASE}/admin/driver-leads`);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const { stats, recent } = await resp.json();
+
+        // Compute funnel numbers from status groups.
+        let total = 0, contacted = 0, joined = 0;
+        for (const s of (stats || [])) {
+          total += s.count;
+          if (s.status === 'contacted') contacted = s.count;
+          if (s.status === 'joined')    joined    = s.count;
+        }
+        const rate = total > 0 ? ((joined / total) * 100).toFixed(1) + '%' : '—';
+
+        document.getElementById('leads-total').textContent     = total;
+        document.getElementById('leads-contacted').textContent = contacted;
+        document.getElementById('leads-joined').textContent    = joined;
+        document.getElementById('leads-rate').textContent      = rate;
+
+        const statusColor = { pending: 'orange', contacted: 'blue', joined: 'green', opted_out: 'red' };
+        const tbody = document.getElementById('leads-table');
+        if (!recent || recent.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-secondary);">No leads yet — upload some numbers above.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = recent.map(l => `
+          <tr>
+            <td><code>${l.phone}</code></td>
+            <td>${l.name || '—'}</td>
+            <td>${l.source || 'manual'}</td>
+            <td><span class="badge ${statusColor[l.status] || ''}">${l.status}</span></td>
+            <td style="text-align:center">${l.outreachCount ?? 0}</td>
+            <td>${l.lastOutreachAt ? new Date(l.lastOutreachAt).toLocaleString() : '—'}</td>
+            <td>${new Date(l.createdAt).toLocaleDateString()}</td>
+          </tr>`).join('');
+      } catch (err) {
+        document.getElementById('leads-table').innerHTML =
+          `<tr><td colspan="7" style="color:var(--error);">Failed to load: ${err.message}</td></tr>`;
+      }
+    }
+
+    async function uploadLeads() {
+      const raw = document.getElementById('leads-input').value.trim();
+      const result = document.getElementById('leads-upload-result');
+      if (!raw) { result.textContent = 'Paste at least one phone number.'; return; }
+
+      const phones = raw.split('\n').map(l => l.trim()).filter(Boolean);
+      const leads = phones.map(phone => ({ phone }));
+
+      result.textContent = 'Uploading…';
+      try {
+        const resp = await apiCall(`${API_BASE}/admin/driver-leads`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ leads }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || 'Upload failed');
+        result.textContent = `✓ Added ${data.added}, skipped ${data.skipped} duplicates.`;
+        result.style.color = 'var(--success)';
+        document.getElementById('leads-input').value = '';
+        await loadDriverLeads();
+      } catch (err) {
+        result.textContent = `✗ ${err.message}`;
+        result.style.color = 'var(--error)';
       }
     }
 

@@ -14,7 +14,7 @@ import {
   type Ride,
 } from "@shared/schema";
 import { and, desc, eq, gte, isNull, sql, count } from "drizzle-orm";
-import { detectRegionFromCoordinates } from "./regionService";
+import { detectRegionFromCoordinates, getRegionalDiscoveryFareEstimate } from "./regionService";
 
 const router: RouterType = Router();
 
@@ -722,30 +722,6 @@ function etaFromDistanceKm(distanceKm: number): number {
   return Math.min(Math.round((distanceKm / 30) * 60 * 1.3), 60);
 }
 
-// Upfront fare estimate for a 3 km baseline trip — pure JS, no DB call.
-const BASELINE_KM = 3;
-const REGION_RATES: Record<string, { base: number; perKm: number; currency: string; symbol: string }> = {
-  AE: { base: 5.00,  perKm: 1.50,  currency: "AED", symbol: "AED" },
-  BD: { base: 40,    perKm: 12,    currency: "BDT", symbol: "৳"   },
-  IN: { base: 30,    perKm: 8,     currency: "INR", symbol: "₹"   },
-  PK: { base: 120,   perKm: 30,    currency: "PKR", symbol: "Rs"  },
-  NG: { base: 400,   perKm: 100,   currency: "NGN", symbol: "₦"   },
-  KE: { base: 50,    perKm: 12,    currency: "KES", symbol: "KSh" },
-  TH: { base: 35,    perKm: 9,     currency: "THB", symbol: "฿"   },
-  ID: { base: 8000,  perKm: 2500,  currency: "IDR", symbol: "Rp"  },
-  VN: { base: 8000,  perKm: 2500,  currency: "VND", symbol: "₫"   },
-  PH: { base: 40,    perKm: 12,    currency: "PHP", symbol: "₱"   },
-};
-
-function upfrontFareEstimate(regionCode: string): { fare: number; currency: string; symbol: string } {
-  const r = REGION_RATES[regionCode] ?? REGION_RATES.AE;
-  return {
-    fare: Math.round((r.base + BASELINE_KM * r.perKm) * 100) / 100,
-    currency: r.currency,
-    symbol: r.symbol,
-  };
-}
-
 // ---------- shared result type ----------
 
 export type DiscoveryDriver = {
@@ -893,12 +869,21 @@ async function fetchFollowedRows(followerId: string): Promise<RawDriverRow[]> {
 
 // De-duplicate rows produced by the LEFT JOIN on vehicles (one row per vehicle),
 // compute distance/ETA/fare, return one DiscoveryDriver per userId.
-function buildDiscoveryDrivers(
+async function buildDiscoveryDrivers(
   rows: RawDriverRow[],
   refLat: number | null,
   refLng: number | null,
-): DiscoveryDriver[] {
+): Promise<DiscoveryDriver[]> {
   const seen = new Map<string, DiscoveryDriver>();
+  const fareEstimates = new Map<string, Promise<{ fare: number; currency: string; symbol: string }>>();
+  const fareForRegion = (regionCode: string) => {
+    let estimate = fareEstimates.get(regionCode);
+    if (!estimate) {
+      estimate = getRegionalDiscoveryFareEstimate(regionCode);
+      fareEstimates.set(regionCode, estimate);
+    }
+    return estimate;
+  };
   for (const row of rows) {
     if (seen.has(row.userId)) continue; // first vehicle row wins
 
@@ -913,7 +898,7 @@ function buildDiscoveryDrivers(
     const regionCode = hasDriverCoords
       ? detectRegionFromCoordinates(dLat, dLng)
       : "AE";
-    const fareEst = upfrontFareEstimate(regionCode);
+    const fareEst = await fareForRegion(regionCode);
 
     seen.set(row.userId, {
       driverId: row.driverId,
@@ -968,7 +953,7 @@ router.get("/api/discovery/nearby", async (req, res) => {
     const limit = Math.min(parseInt(String(req.query.limit ?? "20")) || 20, 50);
 
     const rows = await fetchNearbyRows(lat, lng);
-    const result = buildDiscoveryDrivers(rows, lat, lng);
+    const result = await buildDiscoveryDrivers(rows, lat, lng);
     result.sort((a, b) => a.distanceKm - b.distanceKm);
 
     res.json({ drivers: result.slice(0, limit) });
@@ -993,7 +978,7 @@ router.get("/api/discovery/following", async (req, res) => {
     const hasCoords = isFinite(lat) && isFinite(lng);
 
     const rows = await fetchFollowedRows(session.userId);
-    const result = buildDiscoveryDrivers(rows, hasCoords ? lat : null, hasCoords ? lng : null);
+    const result = await buildDiscoveryDrivers(rows, hasCoords ? lat : null, hasCoords ? lng : null);
 
     // Live drivers surface first; within each group, sort by proximity
     result.sort((a, b) => {

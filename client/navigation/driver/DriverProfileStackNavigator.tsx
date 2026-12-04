@@ -8,6 +8,7 @@ import DriverDocumentsScreen from "@/screens/driver/DriverDocumentsScreen";
 import DriverPaymentSettingsScreen from "@/screens/driver/DriverPaymentSettingsScreen";
 import DriverRatingsScreen from "@/screens/driver/DriverRatingsScreen";
 import DriverAppSettingsScreen from "@/screens/driver/DriverAppSettingsScreen";
+import BroadcastSelfTestScreen from "@/screens/driver/BroadcastSelfTestScreen";
 import DriverHelpScreen from "@/screens/driver/DriverHelpScreen";
 import MessagesScreen from "@/screens/MessagesScreen";
 import RideTruthScreen from "@/screens/RideTruthScreen";
@@ -31,6 +32,7 @@ export type DriverProfileStackParamList = {
   DriverPaymentSettings: undefined;
   DriverRatings: undefined;
   DriverAppSettings: undefined;
+  BroadcastSelfTest: undefined;
   DriverHelp: undefined;
   DriverMessages: undefined;
   DriverRideTruth: undefined;
@@ -88,6 +90,11 @@ export default function DriverProfileStackNavigator() {
         name="DriverAppSettings"
         component={DriverAppSettingsScreen}
         options={{ headerTitle: "App Settings" }}
+      />
+      <Stack.Screen
+        name="BroadcastSelfTest"
+        component={BroadcastSelfTestScreen}
+        options={{ headerTitle: "Broadcast Self-Test" }}
       />
       <Stack.Screen
         name="DriverHelp"

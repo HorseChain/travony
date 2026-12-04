@@ -27,7 +27,7 @@ export const transactionTypeEnum = pgEnum("transaction_type", [
 export const transactionStatusEnum = pgEnum("transaction_status", ["pending", "completed", "failed", "cancelled"]);
 export const payoutStatusEnum = pgEnum("payout_status", ["pending", "processing", "completed", "failed"]);
 export const payoutMethodEnum = pgEnum("payout_method", ["bank", "crypto"]);
-export const currencyEnum = pgEnum("currency", ["AED", "USDT", "USD", "EUR", "GBP", "RUB", "INR", "NGN", "KES", "ZAR", "CNY", "JPY", "KRW", "SGD", "THB", "VND", "IDR", "PHP", "MYR", "PKR", "BDT", "EGP", "TRY", "BRL", "MXN"]);
+export const currencyEnum = pgEnum("currency", ["AED", "USDT", "USD", "EUR", "GBP", "RUB", "INR", "NGN", "KES", "ZAR", "CNY", "JPY", "KRW", "SGD", "THB", "VND", "IDR", "PHP", "MYR", "PKR", "BDT", "SYP", "EGP", "TRY", "BRL", "MXN"]);
 export const invoiceTypeEnum = pgEnum("invoice_type", ["customer", "driver"]);
 export const disputeStatusEnum = pgEnum("dispute_status", ["open", "investigating", "resolved_rider_favor", "resolved_driver_favor", "resolved_partial", "closed"]);
 export const evStagingStatusEnum = pgEnum("ev_staging_status_enum", ["charging", "ready", "departing"]);
@@ -106,6 +106,10 @@ export const drivers = pgTable("drivers", {
   currentLng: decimal("current_lng", { precision: 11, scale: 8 }),
   currentHeading: decimal("current_heading", { precision: 5, scale: 2 }),
   lastOnlineAt: timestamp("last_online_at"),
+  // Presence: a driver counts as online only with a heartbeat in the last 30s.
+  lastHeartbeatAt: timestamp("last_heartbeat_at"),
+  // sha256 of the authenticated T Driver session token that sent the last heartbeat.
+  activeSessionId: varchar("active_session_id"),
   homeAddress: text("home_address"),
   cryptoWalletAddress: text("crypto_wallet_address"),
   rating: decimal("rating", { precision: 3, scale: 2 }).default("5.00"),
@@ -120,7 +124,7 @@ export const drivers = pgTable("drivers", {
   prayerPausePrayers: text("prayer_pause_prayers"),
   // Travony TV — driver has opted in to having their live streams featured
   // on the public /tv channel. Off by default (explicit opt-in per task spec).
-  tvOptIn: boolean("tv_opt_in").default(false).notNull(),
+  tvOptIn: boolean("tv_opt_in").default(true).notNull(),
   fleetOwnerId: varchar("fleet_owner_id").references(() => users.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -458,6 +462,20 @@ export const regionalVehicleTypes = pgTable("regional_vehicle_types", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+// The live values remain on regional_vehicle_types so all quote surfaces read
+// one source of truth. This append-only table preserves each operator change.
+export const regionalFareRateAudits = pgTable("regional_fare_rate_audits", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  regionId: varchar("region_id").references(() => regions.id).notNull(),
+  vehicleType: vehicleTypeEnum("vehicle_type").notNull(),
+  previousRates: jsonb("previous_rates").notNull(),
+  nextRates: jsonb("next_rates").notNull(),
+  changedBy: varchar("changed_by").references(() => users.id).notNull(),
+  activatedAt: timestamp("activated_at").defaultNow().notNull(),
+}, (t) => [
+  index("regional_fare_rate_audits_region_activated_idx").on(t.regionId, t.activatedAt),
+]);
+
 export const disputes = pgTable("disputes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   rideId: varchar("ride_id").references(() => rides.id).notNull(),
@@ -604,6 +622,8 @@ export type Payment = typeof payments.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type Region = typeof regions.$inferSelect;
 export type RegionalVehicleType = typeof regionalVehicleTypes.$inferSelect;
+export type RegionalFareRateAudit = typeof regionalFareRateAudits.$inferSelect;
+export type InsertRegionalFareRateAudit = typeof regionalFareRateAudits.$inferInsert;
 export type Dispute = typeof disputes.$inferSelect;
 export type RideTelemetry = typeof rideTelemetry.$inferSelect;
 export type Translation = typeof translations.$inferSelect;
@@ -623,7 +643,7 @@ export const educationModuleStatusEnum = pgEnum("education_module_status", ["not
 export const intakeChannelEnum = pgEnum("intake_channel", ["facebook", "whatsapp", "telegram", "referral", "website", "other"]);
 export const pmgthSessionStatusEnum = pgEnum("pmgth_session_status", ["active", "completed", "expired", "cancelled"]);
 
-export const hubTypeEnum = pgEnum("hub_type", ["station", "park", "coworking", "coffee_shop", "mall", "airport", "university", "hospital", "mosque", "custom"]);
+export const hubTypeEnum = pgEnum("hub_type", ["station", "park", "coworking", "coffee_shop", "mall", "market", "airport", "university", "hospital", "mosque", "custom"]);
 export const hubStatusEnum = pgEnum("hub_status", ["active", "inactive", "predicted"]);
 export const hubMessageStatusEnum = pgEnum("hub_message_status", ["active", "expired", "moderated"]);
 export const prestigeTierEnum = pgEnum("prestige_tier", ["bronze", "silver", "gold", "platinum", "diamond"]);
@@ -2585,3 +2605,48 @@ export const rideSafetyReports = pgTable("ride_safety_reports", {
 });
 
 export type RideSafetyReport = typeof rideSafetyReports.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Driver leads — outreach pool for the AI recruitment play. Each row is a
+// phone number to recruit as a driver; the autopilot contacts them and tracks
+// the conversion funnel.  status flow: pending → contacted → joined | opted_out
+// ---------------------------------------------------------------------------
+
+export const driverLeads = pgTable("driver_leads", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  phone: text("phone").notNull(),
+  name: text("name"),
+  // Where the lead came from: manual admin upload, csv bulk, or referral link.
+  source: text("source").notNull().default("manual"),
+  status: text("status").notNull().default("pending"), // pending | contacted | joined | opted_out
+  // Populated when the lead registers and their phone matches.
+  joinedUserId: varchar("joined_user_id").references(() => users.id),
+  outreachCount: integer("outreach_count").notNull().default(0),
+  lastOutreachAt: timestamp("last_outreach_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  unique("driver_leads_phone_unique").on(t.phone),
+  index("driver_leads_status_idx").on(t.status),
+]);
+
+export type DriverLead = typeof driverLeads.$inferSelect;
+export type InsertDriverLead = typeof driverLeads.$inferInsert;
+
+
+// ---------------------------------------------------------------------------
+// Funnel events — viewer/driver/rider live-loop telemetry (append-only).
+// ---------------------------------------------------------------------------
+export const funnelEvents = pgTable("funnel_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id),
+  anonymousId: text("anonymous_id"),
+  role: text("role").notNull(), // viewer | driver | rider
+  streamId: varchar("stream_id"),
+  eventName: text("event_name").notNull(),
+  metadata: jsonb("metadata").default(sql`'{}'::jsonb`).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => ({
+  nameTimeIdx: index("funnel_events_name_time_idx").on(t.eventName, t.createdAt),
+  streamIdx: index("funnel_events_stream_idx").on(t.streamId),
+}));

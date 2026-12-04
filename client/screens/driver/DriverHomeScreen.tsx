@@ -739,6 +739,17 @@ export default function DriverHomeScreen() {
     },
   });
 
+  // Presence heartbeat: the server treats a driver as offline without one in 30s.
+  useEffect(() => {
+    if (!isOnline) return;
+    const beat = () => {
+      apiRequest("/api/drivers/heartbeat", { method: "POST" }).catch(() => {});
+    };
+    beat();
+    const t = setInterval(beat, 15000);
+    return () => clearInterval(t);
+  }, [isOnline]);
+
   const declineRideMutation = useMutation({
     mutationFn: async (rideId: string) => {
       return apiRequest(`/api/rides/${rideId}`, {

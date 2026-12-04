@@ -159,6 +159,7 @@
     <div class="tv-logo">TRAVONY <span>TV</span></div>
     <div class="pulse"></div>
     <div class="sub" id="offairMsg">We're between streams right now. The channel cuts to the best live ride the moment a driver goes live — stay tuned.</div>
+    <div class="sub" id="nextSession" style="display:none"></div>
   </div>
 
   <div id="topbar">
@@ -359,10 +360,41 @@
   $("muteToggle").addEventListener("click", function () { state.muted = !state.muted; applyMute(); });
   $("soundBtn").addEventListener("click", function () { state.muted = false; applyMute(); });
 
+  // ---------- Funnel telemetry (best-effort, never blocks playback) ----------
+  var anonId = (function () {
+    try {
+      var k = localStorage.getItem("travonyAnonId");
+      if (!k) { k = "a-" + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem("travonyAnonId", k); }
+      return k;
+    } catch (e) { return "a-" + Math.random().toString(36).slice(2); }
+  })();
+  function track(name, streamId, meta) {
+    try {
+      authedFetch("/api/funnel/event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event_name: name, role: "viewer", anonymous_id: anonId, stream_id: streamId || null, metadata: meta || {} })
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  var watchTimers = [];
+  function clearWatchTimers() { watchTimers.forEach(clearTimeout); watchTimers = []; }
+  function startWatchTimers(postId, seq) {
+    clearWatchTimers();
+    [30, 120].forEach(function (sec) {
+      watchTimers.push(setTimeout(function () {
+        if (seq === state.joinSeq && state.postId === postId && document.visibilityState === "visible") track("viewer_watch_" + sec + "s", postId);
+      }, sec * 1000));
+    });
+  }
+
   function joinStream(postId) {
     var seq = ++state.joinSeq;
     stopPlayback();
+    clearWatchTimers();
     state.postId = postId;
+    var joinStartedAt = Date.now();
+    var firstFrameSent = false;
     Promise.all([
       loadAgoraSdk(),
       fetch("/api/agora/web-viewer-token", {
@@ -377,6 +409,9 @@
       var client = AgoraRTC.createClient({ mode: "live", codec: "vp8" });
       state.client = client;
       client.setClientRole("audience");
+      client.on("connection-state-change", function (cur, prev) {
+        if (cur === "RECONNECTING" && seq === state.joinSeq) track("stream_reconnect", postId, { prev: prev });
+      });
       client.on("user-published", function (user, mediaType) {
         client.subscribe(user, mediaType).then(function () {
           if (seq !== state.joinSeq || state.client !== client) return;
@@ -385,6 +420,11 @@
             var v = document.createElement("div");
             $("video").appendChild(v);
             user.videoTrack.play(v);
+            if (!firstFrameSent) {
+              firstFrameSent = true;
+              track("viewer_first_frame_rendered", postId, { stream_id: postId, playback_latency_ms: Date.now() - joinStartedAt });
+              startWatchTimers(postId, seq);
+            }
           }
           if (mediaType === "audio" && user.audioTrack) {
             state.audioTrack = user.audioTrack;
@@ -398,7 +438,8 @@
         if (mediaType === "audio" && seq === state.joinSeq) { state.audioTrack = null; applyMute(); }
       });
       return client.join(t.appId, t.channel, t.rtcToken, t.uid);
-    }).catch(function () {
+    }).catch(function (err) {
+      if (seq === state.joinSeq) track("stream_failed", postId, { error_code: (err && (err.code || err.name)) || "join_failed", reason: String((err && err.message) || "join failed").slice(0, 200) });
       if (seq === state.joinSeq) toast("Couldn't connect — the stream may have just switched. Retrying…");
     });
   }
@@ -428,7 +469,28 @@
   });
 
   // ---------- Channel state ----------
-  function setOffAir() {
+  var nextSessionTimer = null;
+  function showNextSession(ns) {
+    var el = $("nextSession");
+    if (nextSessionTimer) { clearInterval(nextSessionTimer); nextSessionTimer = null; }
+    if (!ns || !ns.starts_at) { el.style.display = "none"; return; }
+    var target = new Date(ns.starts_at).getTime();
+    function tick() {
+      var ms = target - Date.now();
+      if (ms <= 0) { el.textContent = (ns.title ? ns.title + " " : "") + "is starting now — check back in a moment."; return; }
+      var s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+      var parts = (d ? d + "d " : "") + (d || h ? h + "h " : "") + m + "m " + sec + "s";
+      el.textContent = "Next live session" + (ns.title ? ": " + ns.title : "") + " in " + parts;
+    }
+    el.style.display = "";
+    tick();
+    nextSessionTimer = setInterval(tick, 1000);
+  }
+
+  var openTracked = false;
+  function setOffAir(ns) {
+    showNextSession(ns);
+    clearWatchTimers();
     if (state.postId !== null) stopPlayback();
     state.postId = null;
     $("offair").style.display = "flex";
@@ -441,7 +503,12 @@
     fetch("/api/tv/now")
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (!d || !d.live || !d.featured) { setOffAir(); return; }
+        if (!openTracked && d) {
+          openTracked = true;
+          track("tv_page_opened", d.live && d.featured ? d.featured.postId : null, { referrer: document.referrer || null, is_live_at_open: !!(d.live && d.featured) });
+        }
+        if (!d || !d.live || !d.featured) { setOffAir(d && d.next_scheduled_session); return; }
+        showNextSession(null);
         var f = d.featured;
         $("offair").style.display = "none";
         $("lowerthird").style.display = "";

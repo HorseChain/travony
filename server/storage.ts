@@ -1,3 +1,4 @@
+import { dispatchableDriverSql } from "./driverPresence";
 import { 
   users, drivers, vehicles, rides, ratings, savedAddresses, 
   serviceTypes, coupons, paymentMethods, emergencyContacts, userCoupons, payments,
@@ -108,7 +109,7 @@ export class DatabaseStorage implements IStorage {
 
   async getAvailableDrivers(lat: number, lng: number, radius: number): Promise<Driver[]> {
     const result = await db.select().from(drivers)
-      .where(and(eq(drivers.isOnline, true), eq(drivers.status, "approved")));
+      .where(dispatchableDriverSql());
     return result.filter(driver => {
       if (!driver.currentLat || !driver.currentLng) return false;
       const distance = this.calculateDistance(lat, lng, parseFloat(driver.currentLat), parseFloat(driver.currentLng));
@@ -1095,8 +1096,7 @@ export class DatabaseStorage implements IStorage {
     .innerJoin(users, eq(users.id, drivers.userId))
     .where(
       and(
-        eq(drivers.isOnline, true),
-        eq(drivers.status, "approved"),
+        dispatchableDriverSql(),
         eq(vehicles.isActive, true)
       )
     );

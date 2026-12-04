@@ -18,6 +18,7 @@ export interface HubCardData {
   activeDrivers?: number;
   recentRides?: number;
   yieldEstimate?: number;
+  currency?: string;
   description?: string;
   lat?: number;
   lng?: number;
@@ -35,9 +36,11 @@ const HUB_TYPE_LABELS: Record<string, string> = {
   coworking: "Coworking",
   coffee_shop: "Coffee",
   mall: "Mall",
+  market: "Market",
   airport: "Airport",
   university: "University",
   hospital: "Hospital",
+  mosque: "Mosque",
   custom: "Hub",
 };
 
@@ -47,9 +50,11 @@ const HUB_TYPE_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   coworking: "business-outline",
   coffee_shop: "cafe-outline",
   mall: "cart-outline",
+  market: "storefront-outline",
   airport: "airplane-outline",
   university: "school-outline",
   hospital: "medkit-outline",
+  mosque: "moon-outline",
   custom: "location-outline",
 };
 
@@ -200,7 +205,7 @@ export function HubCard({ hub, variant, onPress, onCheckIn, theme }: HubCardProp
         {variant === "driver" && hub.yieldEstimate != null && hub.yieldEstimate > 0 ? (
           <View style={styles.hubStat}>
             <ThemedText style={[styles.hubStatVal, { color: Colors.travonyGreen }]}>
-              AED {hub.yieldEstimate.toFixed(0)}
+              {hub.currency || "AED"} {hub.yieldEstimate.toFixed(0)}
             </ThemedText>
             <ThemedText style={[styles.hubStatLabel, { color: theme.textMuted }]}>Yield/hr</ThemedText>
           </View>

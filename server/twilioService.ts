@@ -289,6 +289,38 @@ export async function sendSmsMessage(to: string, body: string): Promise<{ succes
   }
 }
 
+/**
+ * Generic WhatsApp notification (non-OTP). Falls back gracefully when
+ * the WhatsApp sender is not configured.
+ */
+export async function sendWhatsAppMessage(
+  to: string,
+  body: string,
+): Promise<{ success: boolean; error?: string }> {
+  const twilioClient = getClient();
+  const whatsappNumber = getWhatsappNumber();
+
+  if (!twilioClient || !whatsappNumber) {
+    return { success: false, error: 'WhatsApp sender not configured' };
+  }
+
+  try {
+    let cleanTo = to.trim().replace(/\s+/g, '');
+    if (!cleanTo.startsWith('+')) cleanTo = '+' + cleanTo;
+
+    await twilioClient.messages.create({
+      body,
+      from: `whatsapp:${whatsappNumber}`,
+      to: `whatsapp:${cleanTo}`,
+    });
+    console.log(`WhatsApp notification sent to ${cleanTo}`);
+    return { success: true };
+  } catch (error: any) {
+    console.error('Twilio WhatsApp notification error:', error.message, 'Code:', error.code);
+    return { success: false, error: error.message };
+  }
+}
+
 export async function sendOtp(to: string, otp: string, preferWhatsApp: boolean = true): Promise<{ success: boolean; error?: string; channel?: string; geoBlocked?: boolean }> {
   const isIndia = isIndianNumber(to);
   const whatsappNumber = getWhatsappNumber();

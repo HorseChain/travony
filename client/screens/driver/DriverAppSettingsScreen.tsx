@@ -5,6 +5,7 @@ import { useHeaderHeight } from "@react-navigation/elements";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useState, useEffect } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useNavigation } from "@react-navigation/native";
 import Slider from "@react-native-community/slider";
 
 import { ThemedView } from "@/components/ThemedView";
@@ -32,6 +33,7 @@ export default function DriverAppSettingsScreen() {
   const headerHeight = useHeaderHeight();
   const { theme } = useTheme();
   const { user, logout } = useAuth();
+  const navigation = useNavigation<any>();
 
   const [pushNotifications, setPushNotifications] = useState(true);
   const [rideAlerts, setRideAlerts] = useState(true);
@@ -283,6 +285,13 @@ export default function DriverAppSettingsScreen() {
       subtitle: "Always enabled for ride tracking",
       type: "button",
       onPress: showComingSoon,
+    },
+    {
+      icon: "videocam-outline",
+      label: "Verify Native Broadcast (60s Self-Test)",
+      subtitle: "Check camera, mic and live publishing on this phone",
+      type: "button",
+      onPress: () => navigation.navigate("BroadcastSelfTest"),
     },
   ];
 

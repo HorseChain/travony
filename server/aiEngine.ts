@@ -322,17 +322,20 @@ export async function getOptimalRideMatch(
   dropoffLat: number,
   dropoffLng: number,
   vehicleType?: string,
-  evPreferred?: boolean
+  evPreferred?: boolean,
+  regionCode: string = "AE"
 ) {
   const [drivers, pricing] = await Promise.all([
     findOptimalDrivers(pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType, evPreferred),
-    calculateOptimalPrice(pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType),
+    calculateOptimalPrice(pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType, regionCode),
   ]);
 
   const bestDriver = drivers[0] || null;
   const alternativeDrivers = drivers.slice(1, 4);
 
   return {
+    regionCode,
+    pricing,
     bestMatch: bestDriver ? {
       driver: bestDriver,
       pricing,

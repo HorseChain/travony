@@ -1,10 +1,11 @@
 import { db } from "./db";
 import { hubs, cities } from "../shared/schema";
-import { eq, sql, isNull } from "drizzle-orm";
+import { SYRIA_GOVERNORATES, SYRIA_POPULAR_PLACES } from "../shared/syriaLocationData";
+import { eq } from "drizzle-orm";
 
 interface HubSeed {
   name: string;
-  type: "mall" | "station" | "airport" | "custom";
+  type: "mall" | "market" | "station" | "airport" | "university" | "hospital" | "custom";
   lat: string;
   lng: string;
   radiusMeters: number;
@@ -13,6 +14,10 @@ interface HubSeed {
   address: string;
   peakHours: string;
 }
+
+const SYRIA_REGION_BY_SLUG = new Map(
+  SYRIA_GOVERNORATES.map((governorate) => [governorate.slug, governorate.regionCode]),
+);
 
 const hubData: HubSeed[] = [
   { name: "Dubai Mall & Downtown", type: "mall", lat: "25.19720000", lng: "55.27440000", radiusMeters: 500, regionCode: "AE-DU", description: "Premium mobility hub at Dubai Mall & Burj Khalifa area - highest foot traffic zone in Dubai with 54M+ annual visitors", address: "Downtown Dubai, Dubai Mall, UAE", peakHours: "10:00-14:00,17:00-23:00" },
@@ -67,29 +72,26 @@ const hubData: HubSeed[] = [
   { name: "Adliya Art & Dining District", type: "custom", lat: "26.21500000", lng: "50.58000000", radiusMeters: 300, regionCode: "BH-MA", description: "Trendy art and dining hub - galleries, upscale cafes, Block 338, weekend brunch hotspot", address: "Adliya, Manama, Bahrain", peakHours: "10:00-14:00,18:00-23:00" },
   { name: "Juffair District", type: "custom", lat: "26.21350000", lng: "50.60440000", radiusMeters: 400, regionCode: "BH-MA", description: "Bahrain's vibrant expat and nightlife district - restaurants, bars, entertainment, near US Naval base", address: "Juffair, Manama, Bahrain", peakHours: "11:00-14:00,18:00-02:00" },
   { name: "Amwaj Islands", type: "custom", lat: "26.27300000", lng: "50.66200000", radiusMeters: 400, regionCode: "BH-MA", description: "Beach community island - waterfront dining, expat families, weekend recreation and beach activities", address: "Amwaj Islands, Bahrain", peakHours: "09:00-12:00,16:00-22:00" },
+  ...SYRIA_POPULAR_PLACES
+    .filter((place) => place.type !== "mosque")
+    .map((place) => ({
+      name: place.name,
+      type: place.type as HubSeed["type"],
+      lat: place.lat.toFixed(8),
+      lng: place.lng.toFixed(8),
+      radiusMeters: place.type === "airport" ? 1200 : place.type === "mall" || place.type === "market" ? 550 : 400,
+      regionCode: SYRIA_REGION_BY_SLUG.get(place.governorateSlug)!,
+      description: place.description,
+      address: place.address,
+      peakHours: place.type === "airport" || place.type === "hospital"
+        ? "00:00-23:59"
+        : place.type === "mall" || place.type === "market"
+          ? "09:00-21:00"
+          : "07:00-22:00",
+    })),
 ];
 
 export async function initializeHubs(): Promise<void> {
-  const result = await db.select({ count: sql<number>`cast(count(*) as integer)` }).from(hubs);
-  const count = result[0].count;
-
-  if (count > 0) {
-    console.log(`Hubs already initialized: ${count} hubs`);
-    // Backfill regionCode for existing hubs that have null regionCode
-    const hubsWithNullRegion = await db.select({ id: hubs.id, name: hubs.name }).from(hubs).where(isNull(hubs.regionCode));
-    if (hubsWithNullRegion.length > 0) {
-      const regionMap = new Map(hubData.map(h => [h.name, h.regionCode]));
-      for (const hub of hubsWithNullRegion) {
-        const regionCode = regionMap.get(hub.name);
-        if (regionCode) {
-          await db.update(hubs).set({ regionCode }).where(eq(hubs.id, hub.id));
-        }
-      }
-      console.log(`[HUBS] Backfilled regionCode for ${hubsWithNullRegion.length} hubs`);
-    }
-    return;
-  }
-
   const allCities = await db.select({ id: cities.id, regionCode: cities.regionCode }).from(cities);
   const cityMap = new Map<string, string>();
   for (const city of allCities) {
@@ -98,7 +100,10 @@ export async function initializeHubs(): Promise<void> {
     }
   }
 
-  const hubsToInsert = [];
+  const existingHubs = await db.select().from(hubs);
+  const existingByName = new Map(existingHubs.map((hub) => [hub.name, hub]));
+  let inserted = 0;
+  let updated = 0;
   let skipped = 0;
 
   for (const hub of hubData) {
@@ -109,7 +114,7 @@ export async function initializeHubs(): Promise<void> {
       continue;
     }
 
-    hubsToInsert.push({
+    const values = {
       name: hub.name,
       type: hub.type,
       lat: hub.lat,
@@ -121,14 +126,18 @@ export async function initializeHubs(): Promise<void> {
       address: hub.address,
       peakHours: hub.peakHours,
       status: "active" as const,
-    });
+    };
+    const existing = existingByName.get(hub.name);
+    if (existing) {
+      await db.update(hubs).set(values).where(eq(hubs.id, existing.id));
+      updated++;
+    } else {
+      await db.insert(hubs).values(values);
+      inserted++;
+    }
   }
 
-  if (hubsToInsert.length > 0) {
-    await db.insert(hubs).values(hubsToInsert);
-  }
-
-  console.log(`Initialized ${hubsToInsert.length} hubs across Gulf region${skipped > 0 ? ` (${skipped} skipped - missing cities)` : ""}`);
+  console.log(`[HUBS] Catalog ready: ${inserted} inserted, ${updated} refreshed${skipped > 0 ? `, ${skipped} skipped (missing cities)` : ""}`);
 }
 
 // EV hubs: 8 specific hubs upgraded with charging infrastructure
@@ -194,11 +203,23 @@ const mosqueHubData = [
   { name: "Imam Feisal Bin Turki Mosque", lat: "26.42300000", lng: "50.08800000", radiusMeters: 300, regionCode: "SA-DM", description: "Central Dammam mosque near the corniche - key Friday prayer gathering point", address: "King Saud Street, Dammam, KSA", peakHours: "04:00-05:30,11:45-13:15,17:45-20:00" },
   { name: "Grand Mosque of Kuwait", lat: "29.37890000", lng: "47.98550000", radiusMeters: 400, regionCode: "KW-KU", description: "Kuwait's largest mosque - national landmark hosting major congregations in Kuwait City", address: "Al Soor Street, Kuwait City, Kuwait", peakHours: "04:00-05:30,11:45-13:15,17:45-20:00" },
   { name: "Al Fateh Grand Mosque", lat: "26.21230000", lng: "50.59560000", radiusMeters: 400, regionCode: "BH-MA", description: "Bahrain's largest mosque - landmark prayer destination for up to 7,000 worshippers", address: "Awal Avenue, Juffair, Manama, Bahrain", peakHours: "04:00-05:30,11:45-13:15,17:45-20:00" },
+  ...SYRIA_POPULAR_PLACES
+    .filter((place) => place.type === "mosque")
+    .map((place) => ({
+      name: place.name,
+      lat: place.lat.toFixed(8),
+      lng: place.lng.toFixed(8),
+      radiusMeters: 450,
+      regionCode: SYRIA_REGION_BY_SLUG.get(place.governorateSlug)!,
+      description: place.description,
+      address: place.address,
+      peakHours: "04:00-06:00,11:30-13:30,17:00-20:30",
+    })),
 ];
 
 export async function initializeMosqueHubs(): Promise<void> {
-  const existing = await db.select({ name: hubs.name }).from(hubs).where(eq(hubs.type, "mosque"));
-  const existingNames = new Set(existing.map((h) => h.name));
+  const existing = await db.select().from(hubs).where(eq(hubs.type, "mosque"));
+  const existingByName = new Map(existing.map((hub) => [hub.name, hub]));
 
   const allCities = await db.select({ id: cities.id, regionCode: cities.regionCode }).from(cities);
   const cityMap = new Map<string, string>();
@@ -206,12 +227,12 @@ export async function initializeMosqueHubs(): Promise<void> {
     if (city.regionCode) cityMap.set(city.regionCode, city.id);
   }
 
-  const toInsert = [];
+  let inserted = 0;
+  let updated = 0;
   for (const m of mosqueHubData) {
-    if (existingNames.has(m.name)) continue;
     const cityId = cityMap.get(m.regionCode);
     if (!cityId) continue;
-    toInsert.push({
+    const values = {
       name: m.name,
       type: "mosque" as const,
       lat: m.lat,
@@ -223,13 +244,16 @@ export async function initializeMosqueHubs(): Promise<void> {
       address: m.address,
       peakHours: m.peakHours,
       status: "active" as const,
-    });
+    };
+    const existingHub = existingByName.get(m.name);
+    if (existingHub) {
+      await db.update(hubs).set(values).where(eq(hubs.id, existingHub.id));
+      updated++;
+    } else {
+      await db.insert(hubs).values(values);
+      inserted++;
+    }
   }
 
-  if (toInsert.length > 0) {
-    await db.insert(hubs).values(toInsert);
-    console.log(`[MOSQUE HUBS] Seeded ${toInsert.length} mosque hubs`);
-  } else {
-    console.log(`[MOSQUE HUBS] All mosque hubs already configured`);
-  }
+  console.log(`[MOSQUE HUBS] Catalog ready: ${inserted} inserted, ${updated} refreshed`);
 }

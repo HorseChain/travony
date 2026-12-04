@@ -540,12 +540,40 @@ voiceRouter.post("/api/ridelink/voice-turn", async (req: any, res) => {
 
     let pickup = pagePickup;
     if (pickupPhrase) {
-      const found = await brain.searchPlaces(pickupPhrase, pagePickup || undefined, 1);
+      const found = await brain.searchPlaces(pickupPhrase, pagePickup || undefined, 5);
+      if (found.length > 1) {
+        const destDigits = destPhrase?.match(/\d+/g) || [];
+        const safeDestQuery =
+          destPhrase && destDigits.every((digit) => transcript.includes(digit))
+            ? destPhrase.slice(0, 100)
+            : undefined;
+        return finish({
+          speech: "I found a few pickup matches. Choose the correct one on screen.",
+          effect: {
+            type: "matches",
+            field: "pickup",
+            places: found,
+            destQuery: safeDestQuery,
+            dest: pageDest,
+          },
+        });
+      }
       if (found[0]) pickup = found[0];
     }
     let dest = pageDest;
     if (destPhrase) {
-      const found = await brain.searchPlaces(destPhrase, pickup || pagePickup || undefined, 1);
+      const found = await brain.searchPlaces(destPhrase, pickup || pagePickup || undefined, 5);
+      if (found.length > 1) {
+        return finish({
+          speech: "I found a few destination matches. Choose the correct one on screen.",
+          effect: {
+            type: "matches",
+            field: "dest",
+            places: found,
+            pickup,
+          },
+        });
+      }
       if (found[0]) dest = found[0];
     }
 

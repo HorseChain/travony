@@ -15,6 +15,7 @@
  * - Crypto (usdt) rides are held out of the pool (awaiting_payment) and are
  *   NOT broadcast here — the NOWPayments IPN releases them.
  */
+import { dispatchableDriverSql } from "./driverPresence";
 import { db } from "./db";
 import { users, drivers, rides } from "@shared/schema";
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
@@ -25,6 +26,7 @@ import { generateRideHash, calculateFeeBreakdown } from "./blockchain";
 import { notifyOnlineDriversOfNewRide } from "./rideNotifications";
 import { randomUUID, randomBytes } from "crypto";
 import { getRegionByCode, detectRegionFromCoordinates } from "./regionService";
+import { searchSyrianLocations } from "../shared/syriaLocationData";
 
 export interface Place {
   lat: number;
@@ -149,6 +151,15 @@ export async function searchPlaces(
   near?: { lat: number; lng: number },
   limit = 5,
 ): Promise<Place[]> {
+  const syrianMatches = searchSyrianLocations(query, near, limit);
+  if (syrianMatches.length) {
+    return syrianMatches.map(({ lat, lng, address }) => ({
+      lat,
+      lng,
+      address,
+    }));
+  }
+
   const googleKey = process.env.GOOGLE_API_KEY;
   if (googleKey) {
     const google = await searchAddressesGoogle(query, googleKey, near, limit);
@@ -245,17 +256,24 @@ export async function getQuote(
   dropoff: { lat: number; lng: number },
 ): Promise<RideQuote> {
   const regionCode = detectRegionFromCoordinates(pickup.lat, pickup.lng);
-  const region = await getRegionByCode(regionCode).catch(() => null);
-  const currency = region?.currency || "AED";
-  const feePercent = region ? region.platformFeePercent : 10;
+  // The persisted regional vehicle card is the only active rate source. Do
+  // not silently fall back to global service-type prices: that would let a
+  // channel quote a stale amount after an operator changes Syria's card.
+  const region = await getRegionByCode(regionCode);
+  if (!region) throw new Error(`Region ${regionCode} is not configured for quoting`);
+  const currency = region.currency;
+  const feePercent = region.platformFeePercent;
   const distanceKm = calculateDistanceKm(pickup.lat, pickup.lng, dropoff.lat, dropoff.lng);
   const durationMin = Math.round(distanceKm * 3 + 5);
 
   // Use the region's own vehicle line-up (e.g. Bangladesh's Easy Bike / CNG
   // Auto) so budget markets see their cheap three-wheelers.
-  const lineup = region?.vehicleTypes?.length
-    ? region.vehicleTypes.map((v: any) => ({ id: serviceTypeIdForVehicle(v.type), type: v.type, label: v.localName }))
-    : CAR_TYPES;
+  const lineup = region.vehicleTypes.map((v: any) => ({
+    id: serviceTypeIdForVehicle(v.type),
+    type: v.type,
+    label: v.localName,
+  }));
+  if (!lineup.length) throw new Error(`Region ${regionCode} has no active fare card`);
   const estimates: FareEstimate[] = [];
   for (const car of lineup) {
     try {
@@ -461,7 +479,7 @@ export async function matchDriverLikeApp(
     const onlineDrivers = await db
       .select()
       .from(drivers)
-      .where(and(eq(drivers.isOnline, true), eq(drivers.status, "approved")));
+      .where(dispatchableDriverSql());
     let nearest: { id: string } | null = null;
     let nearestDistance = 50;
     for (const driver of onlineDrivers) {
@@ -702,12 +720,72 @@ export type ParsedIntent =
  * engine numbers only.
  */
 export function parseRiderText(raw: string): ParsedIntent {
-  const text = raw.trim();
+  // Speech-to-text engines routinely append a terminal ".", "?", "!" or a
+  // trailing comma to a transcript ("Take me to the airport."). Strip that
+  // terminal punctuation up front so a spoken booking parses exactly like the
+  // typed equivalent — the regexes below tolerate an optional "?" but not a
+  // stray "." / "!" / trailing whitespace.
+  const text = raw.trim().replace(/[\s.!?,؟。！]+$/u, "").trim();
   const lower = text.toLowerCase();
 
   if (/^(help|menu|start|hi|hello|hey|salam|hola)\b/.test(lower)) return { kind: "help" };
-  if (/\b(cancel|stop the ride|cancel ride|cancel my ride)\b/.test(lower)) return { kind: "cancel" };
-  if (/\b(status|where is my (ride|driver|car)|my trip|mytrip|my ride)\b/.test(lower)) return { kind: "status" };
+  if (
+    /\b(cancel|stop the ride|cancel ride|cancel my ride)\b/.test(lower) ||
+    /^(?:الغي|إلغي|الغاء|إلغاء|وقف)(?:\s+(?:الرحلة|الرحله|المشوار|السيارة|السياره))?$/u.test(text)
+  ) return { kind: "cancel" };
+  if (
+    /\b(status|where is my (ride|driver|car)|my trip|mytrip|my ride)\b/.test(lower) ||
+    /^(?:وين|أين|اين)\s+(?:السائق|السواق|السيارة|السياره|رحلتي|مشواري)$/u.test(text)
+  ) return { kind: "status" };
+
+  // Arabic voice transcripts use the same deterministic parser and shared
+  // booking flow. These patterns extract only route words; all coordinates,
+  // fares, distance and ETA still come from the authoritative engines below.
+  const AR_TO = "(?:إلى|الى|لعند|على|لـ?|ع)";
+  const AR_PRICE_HEAD =
+    "(?:(?:كم|قديش|شو)\\s+)?(?:السعر|سعر|التكلفة|التكلفه|الكلفة|الكلفه|الأجرة|الاجرة|أجرة|اجرة)";
+  const arabicPriceFromTo = text.match(
+    new RegExp(`^${AR_PRICE_HEAD}(?:\\s+بتكلف)?\\s+من\\s+(.+?)\\s+${AR_TO}\\s*(.+)$`, "u"),
+  );
+  if (arabicPriceFromTo) {
+    return {
+      kind: "price",
+      from: arabicPriceFromTo[1].trim(),
+      to: arabicPriceFromTo[2].trim(),
+    };
+  }
+  const arabicPriceTo = text.match(
+    new RegExp(`^${AR_PRICE_HEAD}(?:\\s+بتكلف)?\\s+${AR_TO}\\s*(.+)$`, "u"),
+  );
+  if (arabicPriceTo) return { kind: "price", to: arabicPriceTo[1].trim() };
+
+  const AR_BOOK_HEAD =
+    "(?:خذني|خدني|وديني|وصلني|روحني|بدي\\s+(?:روح|اروح)|أريد\\s+(?:الذهاب|اروح)|اريد\\s+(?:الذهاب|اروح)|احجز\\s*لي|إحجز\\s*لي|احجزلي|اطلب\\s*لي|اطلبلي)(?:\\s+(?:سيارة|سياره|تكسي|تاكسي|رحلة|رحله|مشوار))?";
+  const arabicBookFromTo = text.match(
+    new RegExp(`^${AR_BOOK_HEAD}\\s+من\\s+(.+?)\\s+${AR_TO}\\s*(.+)$`, "u"),
+  );
+  if (arabicBookFromTo) {
+    return {
+      kind: "book",
+      from: arabicBookFromTo[1].trim(),
+      to: arabicBookFromTo[2].trim(),
+    };
+  }
+  const arabicBookTo = text.match(
+    new RegExp(`^${AR_BOOK_HEAD}(?:\\s+${AR_TO})?\\s+(.+)$`, "u"),
+  );
+  if (arabicBookTo) return { kind: "book", to: arabicBookTo[1].trim() };
+
+  const arabicBareFromTo = text.match(
+    new RegExp(`^من\\s+(.+?)\\s+${AR_TO}\\s*(.+)$`, "u"),
+  );
+  if (arabicBareFromTo) {
+    return {
+      kind: "book",
+      from: arabicBareFromTo[1].trim(),
+      to: arabicBareFromTo[2].trim(),
+    };
+  }
 
   // Price oracle: "how much from X to Y", "price from X to Y",
   // "fare from X to Y", "how much to Y from X", "how much to Y"
@@ -719,12 +797,33 @@ export function parseRiderText(raw: string): ParsedIntent {
   const priceTo = text.match(new RegExp(`^${PRICE_HEAD}\\s+to\\s+(.+?)\\s*\\??$`, "i"));
   if (priceTo) return { kind: "price", to: priceTo[1].trim() };
 
-  // Booking: "ride to X from Y" / "book a ride to X" / "take me to X" /
-  // "go to X" / "I need a ride to X"
-  const bookMatch =
-    text.match(/^(?:book(?:\s+a)?\s+ride|ride|take me|go|i need a ride|need a ride|get me)\s+to\s+(.+?)(?:\s+from\s+(.+?))?\s*\??$/i);
-  if (bookMatch) {
-    return { kind: "book", to: bookMatch[1].trim(), ...(bookMatch[2] ? { from: bookMatch[2].trim() } : {}) };
+  // Booking verbs that introduce a destination. Deliberately kept explicit so a
+  // random "to X" sentence isn't hijacked as a booking.
+  const BOOK_HEAD =
+    "(?:book(?:\\s+(?:me|us))?(?:\\s+a)?\\s+(?:ride|car|cab|taxi)|order(?:\\s+(?:me|us))?\\s+(?:a\\s+)?(?:ride|car|cab|taxi)|ride|drive me|take me|drop me(?:\\s+off)?|bring me|get me(?:\\s+a\\s+(?:ride|car|cab|taxi))?|i(?:'| a| wa)?nt(?:\\s+to\\s+go)?|i(?:'| a)?d like(?:\\s+to\\s+go)?|(?:i\\s+)?need(?:\\s+a\\s+(?:ride|car|cab|taxi))?|go)";
+
+  // "book a ride from X to Y" / "take me from X to Y" — explicit pickup first.
+  const bookFromTo = text.match(new RegExp(`^${BOOK_HEAD}\\s+from\\s+(.+?)\\s+to\\s+(.+?)\\s*\\??$`, "i"));
+  if (bookFromTo) return { kind: "book", from: bookFromTo[1].trim(), to: bookFromTo[2].trim() };
+
+  // "book a ride to Y from X" — destination first, pickup trailing.
+  const bookToFrom = text.match(new RegExp(`^${BOOK_HEAD}\\s+to\\s+(.+?)\\s+from\\s+(.+?)\\s*\\??$`, "i"));
+  if (bookToFrom) return { kind: "book", from: bookToFrom[2].trim(), to: bookToFrom[1].trim() };
+
+  // "book a ride to Y" / "take me to Y" / "I want to go to Y" — destination only.
+  const bookTo = text.match(new RegExp(`^${BOOK_HEAD}\\s+to\\s+(.+?)\\s*\\??$`, "i"));
+  if (bookTo) return { kind: "book", to: bookTo[1].trim() };
+
+  // Voice notes often omit the verb after the booking context is obvious:
+  // "from Dubai Marina to Dubai Mall". Keep this strict (must begin with
+  // "from") so unrelated sentences containing two places are not hijacked.
+  const bareFromTo = text.match(/^from\s+(.+?)\s+to\s+(.+?)\s*\??$/i);
+  if (bareFromTo) {
+    return {
+      kind: "book",
+      from: bareFromTo[1].trim(),
+      to: bareFromTo[2].trim(),
+    };
   }
 
   return { kind: "unknown" };

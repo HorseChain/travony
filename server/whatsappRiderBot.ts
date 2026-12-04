@@ -31,9 +31,17 @@ import { randomUUID } from "crypto";
 interface WaSession {
   userId?: string;
   name?: string;
-  step?: "awaiting_pickup" | "awaiting_dest" | "awaiting_dest_pick" | "awaiting_car" | "awaiting_confirm";
+  step?:
+    | "awaiting_pickup"
+    | "awaiting_pickup_pick"
+    | "awaiting_dest"
+    | "awaiting_dest_pick"
+    | "awaiting_car"
+    | "awaiting_confirm";
+  pendingRouteIntent?: "book" | "price";
   pendingDestQuery?: string;
   pickup?: brain.Place;
+  pickupCandidates?: brain.Place[];
   destination?: brain.Place;
   destCandidates?: brain.Place[];
   quote?: brain.RideQuote;
@@ -255,6 +263,53 @@ async function askDestination(ctx: ReplyCtx, session: WaSession): Promise<void> 
   await reply(ctx, `Pickup set: ${session.pickup!.address}\nWhere are you going? Type the destination.`);
 }
 
+async function offerPickupChoices(
+  ctx: ReplyCtx,
+  session: WaSession,
+  candidates: brain.Place[],
+): Promise<void> {
+  session.pickupCandidates = candidates;
+  session.step = "awaiting_pickup_pick";
+  await reply(
+    ctx,
+    `Which pickup did you mean? Reply with the number:\n${numberedList(candidates)}\n0. None of these — share a pin or retype`,
+  );
+}
+
+async function showResolvedPrice(ctx: ReplyCtx, session: WaSession): Promise<void> {
+  if (!session.pickup || !session.destination) return;
+  const quote = await brain.getQuote(session.pickup, session.destination);
+  if (quote.estimates.length === 0) {
+    session.step = undefined;
+    await reply(ctx, "We couldn't price that route right now. Please try again in a minute.");
+    return;
+  }
+  const card = brain.buildPriceCardText(
+    quote,
+    session.pickup.address,
+    session.destination.address,
+    priceLinkFor(session.pickup, session.destination),
+  );
+  await reply(ctx, `${card}\n\nReply BOOK to book the cheapest option now.`);
+  session.quote = quote;
+  session.chosen = quote.estimates[0];
+  session.step = undefined;
+  session.pendingRouteIntent = undefined;
+  session.pendingDestQuery = undefined;
+  await trackQuoteForNudge(ctx, session);
+}
+
+async function continueResolvedRoute(ctx: ReplyCtx, session: WaSession): Promise<void> {
+  const intent = session.pendingRouteIntent || "book";
+  session.pendingDestQuery = undefined;
+  if (intent === "price") {
+    await showResolvedPrice(ctx, session);
+    return;
+  }
+  session.pendingRouteIntent = undefined;
+  await showCars(ctx, session);
+}
+
 async function resolveDestination(ctx: ReplyCtx, session: WaSession, query: string): Promise<void> {
   const candidates = await brain.searchPlaces(query, session.pickup || undefined, 5);
   if (candidates.length === 0) {
@@ -264,7 +319,7 @@ async function resolveDestination(ctx: ReplyCtx, session: WaSession, query: stri
   }
   if (candidates.length === 1) {
     session.destination = candidates[0];
-    await showCars(ctx, session);
+    await continueResolvedRoute(ctx, session);
     return;
   }
   session.destCandidates = candidates;
@@ -333,10 +388,12 @@ async function createWaRide(ctx: ReplyCtx, session: WaSession, profileName?: str
     });
     const { ride, matchedEtaMin, driverInfo } = result;
     session.step = undefined;
+    session.pickupCandidates = undefined;
     session.destCandidates = undefined;
     session.quote = undefined;
     session.chosen = undefined;
     session.pendingDestQuery = undefined;
+    session.pendingRouteIntent = undefined;
     // Quote converted into a booking — cancel the abandoned-quote nudge.
     import("./onboardingAgent")
       .then(({ resolveRiderQuote }) => resolveRiderQuote("whatsapp", ctx.phone))
@@ -365,39 +422,25 @@ async function createWaRide(ctx: ReplyCtx, session: WaSession, profileName?: str
 // Intent handlers
 // ---------------------------------------------------------------------------
 async function handlePrice(ctx: ReplyCtx, session: WaSession, from: string | undefined, to: string): Promise<void> {
-  let pickup: brain.Place | null = null;
+  session.pendingRouteIntent = "price";
+  session.pendingDestQuery = to;
   if (from) {
-    const hits = await brain.searchPlaces(from, session.pickup || undefined, 1);
-    pickup = hits[0] || null;
-    if (!pickup) {
+    const hits = await brain.searchPlaces(from, session.pickup || undefined, 5);
+    if (hits.length === 0) {
       await reply(ctx, `We couldn't find "${from}" on the map. Try a landmark or a fuller address.`);
       return;
     }
-  } else if (session.pickup) {
-    pickup = session.pickup;
-  } else {
-    await reply(ctx, `Where from? Ask like: "How much from Dubai Mall to ${to}" — or share your location pin first.`);
+    if (hits.length > 1) {
+      await offerPickupChoices(ctx, session, hits);
+      return;
+    }
+    session.pickup = hits[0];
+  } else if (!session.pickup) {
+    session.step = "awaiting_pickup";
+    await reply(ctx, `Where from? Share your location pin, or type the pickup place.`);
     return;
   }
-  const destHits = await brain.searchPlaces(to, pickup, 1);
-  if (!destHits[0]) {
-    await reply(ctx, `We couldn't find "${to}" on the map. Try a landmark or a fuller address.`);
-    return;
-  }
-  const quote = await brain.getQuote(pickup, destHits[0]);
-  if (quote.estimates.length === 0) {
-    await reply(ctx, "We couldn't price that route right now. Please try again in a minute.");
-    return;
-  }
-  const card = brain.buildPriceCardText(quote, pickup.address, destHits[0].address, priceLinkFor(pickup, destHits[0]));
-  await reply(ctx, `${card}\n\nReply BOOK to book the cheapest option now.`);
-  // Seed the session so a follow-up "book" books this exact route.
-  session.pickup = pickup;
-  session.destination = destHits[0];
-  session.quote = quote;
-  session.chosen = quote.estimates[0];
-  session.step = undefined;
-  await trackQuoteForNudge(ctx, session);
+  await resolveDestination(ctx, session, to);
 }
 
 async function handleStatus(ctx: ReplyCtx, session: WaSession): Promise<void> {
@@ -423,8 +466,10 @@ async function handleCancel(ctx: ReplyCtx, session: WaSession): Promise<void> {
   // Cancel an in-progress booking conversation first.
   if (session.step) {
     session.step = undefined;
+    session.pickupCandidates = undefined;
     session.destCandidates = undefined;
     session.pendingDestQuery = undefined;
+    session.pendingRouteIntent = undefined;
     await reply(ctx, "Okay, booking cancelled. Say \"book a ride to ...\" any time.");
     return;
   }
@@ -525,11 +570,34 @@ export async function tryHandleWhatsAppRider(params: {
     // Location pin (Twilio sends Latitude/Longitude on location messages).
     if (typeof params.latitude === "number" && typeof params.longitude === "number") {
       const address = (await brain.reverseGeocodePoint(params.latitude, params.longitude)) || "Pinned location";
-      session.pickup = { lat: params.latitude, lng: params.longitude, address };
+      const pinnedPlace = {
+        lat: params.latitude,
+        lng: params.longitude,
+        address,
+      };
+      if (
+        session.step === "awaiting_dest" ||
+        session.step === "awaiting_dest_pick"
+      ) {
+        session.destination = pinnedPlace;
+        session.destCandidates = undefined;
+        await continueResolvedRoute(ctx, session);
+        return true;
+      }
+      if (
+        session.step === "awaiting_car" ||
+        session.step === "awaiting_confirm"
+      ) {
+        await reply(
+          ctx,
+          "Your route is already set. Finish this booking, or cancel it before sharing a new location.",
+        );
+        return true;
+      }
+      session.pickup = pinnedPlace;
+      session.pickupCandidates = undefined;
       if (session.pendingDestQuery) {
-        const q = session.pendingDestQuery;
-        session.pendingDestQuery = undefined;
-        await resolveDestination(ctx, session, q);
+        await resolveDestination(ctx, session, session.pendingDestQuery);
       } else {
         await askDestination(ctx, session);
       }
@@ -540,6 +608,27 @@ export async function tryHandleWhatsAppRider(params: {
     const lower = text.toLowerCase();
 
     // Mid-flow numbered/yes-no replies take priority over intent parsing.
+    if (session.step === "awaiting_pickup_pick" && /^\d{1,2}$/.test(lower)) {
+      const n = parseInt(lower, 10);
+      if (
+        n === 0 ||
+        !session.pickupCandidates ||
+        n > session.pickupCandidates.length
+      ) {
+        session.pickupCandidates = undefined;
+        session.step = "awaiting_pickup";
+        await reply(ctx, "Okay — share your pickup pin or type the pickup place again.");
+        return true;
+      }
+      session.pickup = session.pickupCandidates[n - 1];
+      session.pickupCandidates = undefined;
+      if (session.pendingDestQuery) {
+        await resolveDestination(ctx, session, session.pendingDestQuery);
+      } else {
+        await askDestination(ctx, session);
+      }
+      return true;
+    }
     if (session.step === "awaiting_dest_pick" && /^\d{1,2}$/.test(lower)) {
       const n = parseInt(lower, 10);
       if (n === 0 || !session.destCandidates || n > session.destCandidates.length) {
@@ -549,7 +638,7 @@ export async function tryHandleWhatsAppRider(params: {
       }
       session.destination = session.destCandidates[n - 1];
       session.destCandidates = undefined;
-      await showCars(ctx, session);
+      await continueResolvedRoute(ctx, session);
       return true;
     }
     if (session.step === "awaiting_car" && /^\d{1,2}$/.test(lower)) {
@@ -576,16 +665,18 @@ export async function tryHandleWhatsAppRider(params: {
     }
     if (session.step === "awaiting_pickup") {
       // Typed pickup address.
-      const hits = await brain.searchPlaces(text, undefined, 1);
-      if (!hits[0]) {
+      const hits = await brain.searchPlaces(text, session.pickup, 5);
+      if (hits.length === 0) {
         await reply(ctx, `We couldn't find "${text}". Try a landmark, or share your location pin.`);
+        return true;
+      }
+      if (hits.length > 1) {
+        await offerPickupChoices(ctx, session, hits);
         return true;
       }
       session.pickup = hits[0];
       if (session.pendingDestQuery) {
-        const q = session.pendingDestQuery;
-        session.pendingDestQuery = undefined;
-        await resolveDestination(ctx, session, q);
+        await resolveDestination(ctx, session, session.pendingDestQuery);
       } else {
         await askDestination(ctx, session);
       }
@@ -642,13 +733,18 @@ export async function tryHandleWhatsAppRider(params: {
         return true;
       case "book": {
         await ensureWaUser(session, phone, params.profileName);
+        session.pendingRouteIntent = "book";
+        session.pendingDestQuery = intent.to;
         if (intent.from) {
-          const hits = await brain.searchPlaces(intent.from, undefined, 1);
+          const hits = await brain.searchPlaces(intent.from, session.pickup, 5);
+          if (hits.length > 1) {
+            await offerPickupChoices(ctx, session, hits);
+            return true;
+          }
           if (hits[0]) session.pickup = hits[0];
         }
         if (!session.pickup) {
           session.step = "awaiting_pickup";
-          session.pendingDestQuery = intent.to;
           await reply(ctx, "Where should the driver pick you up? Share your location pin (attach → Location) or type the pickup address.");
           return true;
         }

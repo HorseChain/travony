@@ -284,6 +284,30 @@ agoraRouter.post("/api/agora/token", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// Native broadcast self-test token — a throwaway publisher token on a private
+// "selftest-*" channel so a driver can verify camera/mic publishing from the
+// T Driver app without creating a ride post or going public.
+// ---------------------------------------------------------------------------
+agoraRouter.post("/api/agora/self-test/token", async (req, res) => {
+  try {
+    const user = await getWriteUser(req);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    if (!agoraEnabled()) return res.status(503).json({ error: "In-app streaming is not configured yet" });
+    const [driver] = await db.select({ id: drivers.id }).from(drivers).where(eq(drivers.userId, user.id));
+    if (!driver) return res.status(403).json({ error: "Drivers only" });
+    const { appId, appCertificate } = agoraConfig();
+    const channel = `selftest-${user.id.replace(/-/g, "").slice(0, 12)}-${Date.now().toString(36)}`;
+    const rtcToken = RtcTokenBuilder.buildTokenWithUserAccount(
+      appId, appCertificate, channel, user.id, RtcRole.PUBLISHER, 15 * 60, 15 * 60,
+    );
+    res.json({ appId, channel, uid: user.id, rtcToken });
+  } catch (error: any) {
+    console.error("[Agora] self-test token error:", error?.message || error);
+    res.status(500).json({ error: "Could not issue self-test token" });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // PUBLIC web viewer token — lets the landing page play a live in-app stream
 // in the browser. No auth on purpose (streaming is an explicitly public act,
 // same stance as the public Twitch broadcast list), but strictly bounded:

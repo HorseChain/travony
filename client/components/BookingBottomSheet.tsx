@@ -33,6 +33,7 @@ import { useAuthGate } from "@/hooks/useAuthGate";
 import { apiRequest } from "@/lib/query-client";
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
+import { isCoordinateInSyria, SYRIA_POPULAR_PLACES } from "@shared/syriaLocationData";
 
 interface PmgthDriver {
   driverId: string;
@@ -292,10 +293,29 @@ const POPULAR_LOCATIONS_PK = [
   { id: "pk-18", address: "G-9 Markaz, Islamabad", lat: 33.6847, lng: 73.0250, icon: "cart-outline" },
 ];
 
+const SYRIA_ICON_BY_TYPE: Record<string, string> = {
+  airport: "airplane-outline",
+  hospital: "medkit-outline",
+  mall: "cart-outline",
+  market: "storefront-outline",
+  mosque: "moon-outline",
+  university: "school-outline",
+  custom: "location-outline",
+};
+
+const POPULAR_LOCATIONS_SY = SYRIA_POPULAR_PLACES.map((place) => ({
+  id: place.id,
+  address: `${place.name}, ${place.address}`,
+  lat: place.lat,
+  lng: place.lng,
+  icon: SYRIA_ICON_BY_TYPE[place.type] || "location-outline",
+}));
+
 POPULAR_LOCATIONS_BY_REGION["AE"] = POPULAR_LOCATIONS_UAE;
 POPULAR_LOCATIONS_BY_REGION["BD"] = POPULAR_LOCATIONS_BD;
 POPULAR_LOCATIONS_BY_REGION["IN"] = POPULAR_LOCATIONS_IN;
 POPULAR_LOCATIONS_BY_REGION["PK"] = POPULAR_LOCATIONS_PK;
+POPULAR_LOCATIONS_BY_REGION["SY"] = POPULAR_LOCATIONS_SY;
 
 export function getPopularLocationsForRegion(lat?: number, lng?: number) {
   if (typeof lat === "number" && typeof lng === "number") {
@@ -306,6 +326,7 @@ export function getPopularLocationsForRegion(lat?: number, lng?: number) {
 }
 
 function detectRegionFromCoordinates(lat: number, lng: number): string {
+  if (isCoordinateInSyria(lat, lng)) return "SY";
   if (lat >= 22.5 && lat <= 26.5 && lng >= 88.0 && lng <= 92.5) return "BD";
   if (lat >= 6.0 && lat <= 35.5 && lng >= 68.0 && lng <= 97.5) return "IN";
   if (lat >= 23.5 && lat <= 37.0 && lng >= 60.5 && lng <= 77.5) return "PK";
@@ -336,6 +357,68 @@ type TabType = "location" | "rides" | "confirm";
 const THREE_WHEELER_TYPES = ["cng", "rickshaw", "tuktuk", "moto"];
 const SHARE_PREVIEW_DISCOUNT = 0.3;
 
+// How the pickup point was set. This lets GPS updates auto-fill an untouched
+// pickup while NEVER clobbering a pickup the rider (or an explicit initialPickup
+// prop / manual GPS tap) has already committed to.
+//   "none"     — pickup is null / untouched; safe to auto-init from GPS.
+//   "auto"     — filled from the currentLocation prop; may still be refreshed by
+//                a later GPS update (address only) but not overwritten wholesale.
+//   "explicit" — set via initialPickup prop, manual "use current location",
+//                a picked popular location, or a manual search selection.
+//                Immune to GPS-driven changes.
+export type PickupSource = "none" | "auto" | "explicit";
+
+/**
+ * Pure guard for a currentLocation-style coordinate pair. GPS can briefly hand
+ * back nulls, NaNs, or the 0,0 "null island" fix before it settles; treating
+ * any of those as valid would drop the rider onto the wrong map point. Exported
+ * for unit tests.
+ */
+export function isValidCoordinate(
+  loc: { lat: number; lng: number } | null | undefined,
+): loc is { lat: number; lng: number } {
+  if (!loc) return false;
+  const { lat, lng } = loc;
+  if (typeof lat !== "number" || typeof lng !== "number") return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat === 0 && lng === 0) return false;
+  if (lat < -90 || lat > 90) return false;
+  if (lng < -180 || lng > 180) return false;
+  return true;
+}
+
+/**
+ * Pure decision for how an incoming currentLocation prop should affect the
+ * current pickup, given how the pickup was last set. Keeping this outside the
+ * component makes the "preserve explicit/manual pickup, auto-init otherwise"
+ * rule unit-testable. Exported for tests.
+ *
+ *   - Invalid coordinate            → do nothing.
+ *   - source "explicit"             → do nothing (rider/prop owns the pickup).
+ *   - source "none"                 → initialise pickup from GPS ("init").
+ *   - source "auto"                 → refresh coordinates only if they moved
+ *                                     meaningfully ("update"), else nothing.
+ */
+export function resolvePickupFromCurrentLocation(
+  source: PickupSource,
+  currentLocation: { lat: number; lng: number } | null | undefined,
+  existingPickup: LocationData | null,
+): { action: "none" | "init" | "update"; lat?: number; lng?: number } {
+  if (!isValidCoordinate(currentLocation)) return { action: "none" };
+  if (source === "explicit") return { action: "none" };
+  if (source === "none" || !existingPickup) {
+    return { action: "init", lat: currentLocation.lat, lng: currentLocation.lng };
+  }
+  // source === "auto": only move the untouched pickup if GPS drifted enough to
+  // matter (~11 m). Avoids churn from tiny jitter on every fix.
+  const moved =
+    Math.abs(existingPickup.lat - currentLocation.lat) > 1e-4 ||
+    Math.abs(existingPickup.lng - currentLocation.lng) > 1e-4;
+  return moved
+    ? { action: "update", lat: currentLocation.lat, lng: currentLocation.lng }
+    : { action: "none" };
+}
+
 export default function BookingBottomSheet({
   currentLocation,
   onLocationChange,
@@ -359,6 +442,9 @@ export default function BookingBottomSheet({
 
   const [activeTab, setActiveTab] = useState<TabType>("location");
   const [pickupLocation, setPickupLocation] = useState<LocationData | null>(null);
+  // Tracks how pickup was set so GPS updates never overwrite an explicit/manual
+  // pickup. See PickupSource for the meaning of each value.
+  const [pickupSource, setPickupSource] = useState<PickupSource>("none");
   const [dropoffLocation, setDropoffLocation] = useState<LocationData | null>(null);
   const [pickupSearch, setPickupSearch] = useState("");
   const [dropoffSearch, setDropoffSearch] = useState("");
@@ -383,6 +469,48 @@ export default function BookingBottomSheet({
       setDetectedRegion(region);
     }
   }, [currentLocation]);
+
+  // Guards against overlapping reverse-geocode calls: only the latest request's
+  // result is allowed to write the display address.
+  const pickupGeocodeSeq = useRef(0);
+
+  // Reverse-geocode for DISPLAY ONLY — coordinates are the source of truth for
+  // routing/pricing, so a failed lookup simply falls back to "Current Location"
+  // and never blocks or changes the actual pickup point.
+  const reverseGeocodeForDisplay = async (lat: number, lng: number): Promise<string> => {
+    try {
+      const [address] = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
+      return address
+        ? [address.street, address.district, address.city].filter(Boolean).slice(0, 2).join(", ") ||
+            "Current Location"
+        : "Current Location";
+    } catch {
+      return "Current Location";
+    }
+  };
+
+  // Auto-initialise (or gently refresh) an UNTOUCHED pickup from the valid
+  // currentLocation prop. An explicit/manual/initialPickup pickup is preserved
+  // — see resolvePickupFromCurrentLocation for the exact rules.
+  useEffect(() => {
+    const decision = resolvePickupFromCurrentLocation(pickupSource, currentLocation, pickupLocation);
+    if (decision.action === "none") return;
+
+    const { lat, lng } = decision as { lat: number; lng: number };
+    // Show coordinates-derived pickup immediately with a safe placeholder, then
+    // upgrade the label once the reverse-geocode (display only) resolves.
+    setPickupLocation({ address: "Current Location", lat, lng });
+    setPickupSearch("Current Location");
+    setPickupSource("auto");
+
+    const seq = ++pickupGeocodeSeq.current;
+    reverseGeocodeForDisplay(lat, lng).then((addressStr) => {
+      // Ignore stale results and bail if the rider took over in the meantime.
+      if (seq !== pickupGeocodeSeq.current) return;
+      setPickupLocation((prev) => (prev && prev.lat === lat && prev.lng === lng ? { ...prev, address: addressStr } : prev));
+      setPickupSearch((prev) => (prev === "Current Location" ? addressStr : prev));
+    });
+  }, [currentLocation, pickupSource, pickupLocation]);
 
   const { data: regionConfig } = useQuery<{ vehicleTypes?: any[]; currency?: string; surgeCap?: number; platformFeePercent?: number; minFare?: number }>({
     queryKey: ["/api/regions", detectedRegion],
@@ -439,18 +567,31 @@ export default function BookingBottomSheet({
     onLocationChange(pickupLocation, dropoffLocation);
   }, [pickupLocation, dropoffLocation]);
 
+  // Apply initialDropoff and initialPickup INDEPENDENTLY. Previously pickup was
+  // only applied inside the `if (initialDropoff)` block, so an initialPickup
+  // alone was silently dropped and a bare initialDropoff was never re-synced.
+  // Reacting to both props (and consuming when either is present) fixes that.
   useEffect(() => {
-    if (initialDropoff && initialDropoff.address) {
-      setDropoffLocation(initialDropoff);
-      setDropoffSearch(initialDropoff.address);
-      if (initialPickup && initialPickup.address) {
-        setPickupLocation(initialPickup);
-        setPickupSearch(initialPickup.address);
-      }
-      if (initialTab) setActiveTab(initialTab);
-      onInitialConsumed?.();
+    const hasDropoff = !!(initialDropoff && initialDropoff.address);
+    const hasPickup = !!(initialPickup && initialPickup.address);
+    if (!hasDropoff && !hasPickup) return;
+
+    if (hasDropoff) {
+      setDropoffLocation(initialDropoff!);
+      setDropoffSearch(initialDropoff!.address);
     }
-  }, [initialDropoff]);
+    if (hasPickup) {
+      // An explicitly-provided pickup is authoritative and must survive later
+      // GPS updates — mark it "explicit" so the auto-init effect leaves it be.
+      setPickupLocation(initialPickup!);
+      setPickupSearch(initialPickup!.address);
+      setPickupSource("explicit");
+      // Cancel any in-flight reverse-geocode from the auto-init path.
+      pickupGeocodeSeq.current++;
+    }
+    if (initialTab) setActiveTab(initialTab);
+    onInitialConsumed?.();
+  }, [initialDropoff, initialPickup]);
 
   const handleEvModeToggle = () => {
     const next = !evModeSelected;
@@ -716,8 +857,13 @@ export default function BookingBottomSheet({
         ? [address.street, address.district, address.city].filter(Boolean).slice(0, 2).join(", ") || "Current Location"
         : "Current Location";
 
+      // Manual "use current location" is an explicit rider choice: mark it so
+      // background GPS updates never overwrite it, and cancel any pending
+      // auto-init reverse-geocode.
+      pickupGeocodeSeq.current++;
       setPickupLocation({ address: addressStr, lat: latitude, lng: longitude });
       setPickupSearch(addressStr);
+      setPickupSource("explicit");
       setActiveInput(null);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (error) {
@@ -731,8 +877,12 @@ export default function BookingBottomSheet({
     Keyboard.dismiss();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (activeInput === "pickup") {
+      // Picking a pickup from the list is an explicit choice — protect it from
+      // GPS updates and cancel any pending auto-init reverse-geocode.
+      pickupGeocodeSeq.current++;
       setPickupLocation({ address: location.address, lat: location.lat, lng: location.lng });
       setPickupSearch(location.address);
+      setPickupSource("explicit");
       setActiveInput("dropoff");
     } else {
       setDropoffLocation({ address: location.address, lat: location.lat, lng: location.lng });
@@ -790,11 +940,19 @@ export default function BookingBottomSheet({
             placeholder="Enter pickup location"
             placeholderTextColor={theme.textMuted}
             value={pickupSearch}
-            onChangeText={setPickupSearch}
+            onChangeText={(text) => {
+              // The rider is manually editing the pickup: stop background GPS
+              // updates from overwriting their in-progress text.
+              if (pickupSource !== "explicit") {
+                pickupGeocodeSeq.current++;
+                setPickupSource("explicit");
+              }
+              setPickupSearch(text);
+            }}
             onFocus={() => setActiveInput("pickup")}
           />
           {pickupSearch.length > 0 ? (
-            <Pressable onPress={() => { setPickupSearch(""); setPickupLocation(null); }}>
+            <Pressable onPress={() => { pickupGeocodeSeq.current++; setPickupSearch(""); setPickupLocation(null); setPickupSource("none"); }}>
               <Ionicons name="close-outline" size={18} color={theme.textMuted} />
             </Pressable>
           ) : null}

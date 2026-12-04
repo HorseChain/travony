@@ -1,3 +1,4 @@
+import { dispatchableDriverSql } from "./driverPresence";
 import { db } from "./db";
 import { drivers, rides, users, savedAddresses } from "@shared/schema";
 import { eq, desc, and, gte, sql } from "drizzle-orm";
@@ -355,7 +356,7 @@ export async function findAlignedDrivers(
 }>> {
   const onlineDrivers = await db.select()
     .from(drivers)
-    .where(eq(drivers.isOnline, true));
+    .where(dispatchableDriverSql());
   
   const riderContext = await getRiderContext(userId, pickupLat, pickupLng, dropoffLat, dropoffLng, priority);
   const riderVector = computeRiderIntentVector(riderContext);

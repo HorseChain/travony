@@ -4,6 +4,7 @@ import {
   cityChampions, driverReferrals, driverEducation, driverIntake, 
   driverTrustProtection, educationModules, ratings, rides
 } from "@shared/schema";
+import { SYRIA_GOVERNORATES } from "@shared/syriaLocationData";
 import { eq, and, gte, desc, sql, count } from "drizzle-orm";
 
 interface CityConfig {
@@ -353,6 +354,23 @@ const EXPANSION_CITIES: CityConfig[] = [
     languages: ["th", "en"],
     vehicleTypes: ["economy", "comfort", "tuktuk", "motorcycle"],
   },
+  ...SYRIA_GOVERNORATES.map((governorate) => ({
+    regionCode: governorate.regionCode,
+    name: governorate.name,
+    slug: governorate.slug,
+    timezone: "Asia/Damascus",
+    centerLat: governorate.centerLat.toString(),
+    centerLng: governorate.centerLng.toString(),
+    radiusKm: governorate.radiusKm.toString(),
+    targetDrivers: governorate.slug === "aleppo" ? 1200 : governorate.slug === "damascus" ? 900 : 300,
+    tier: (governorate.slug === "aleppo" || governorate.slug === "damascus" ? 1 : governorate.launchOrder <= 7 ? 2 : 3) as 1 | 2 | 3,
+    launchOrder: 20 + governorate.launchOrder,
+    marketingAngle: governorate.slug === "aleppo"
+      ? "Aleppo first: familiar places, clear fares, reliable local rides."
+      : `Reliable local rides across ${governorate.name}.`,
+    languages: ["ar"],
+    vehicleTypes: ["economy", "moto", "comfort", "minibus"],
+  })),
 ];
 
 const DEFAULT_EDUCATION_MODULES = [
@@ -391,6 +409,16 @@ async function initializeCity(config: CityConfig): Promise<void> {
     }
 
     console.log(`Initialized ${config.name} (Tier ${config.tier}, Order ${config.launchOrder}): ${city.id}`);
+  } else {
+    await db.update(cities).set({
+      regionCode: config.regionCode,
+      name: config.name,
+      timezone: config.timezone,
+      centerLat: config.centerLat,
+      centerLng: config.centerLng,
+      radiusKm: config.radiusKm,
+      targetDrivers: config.targetDrivers,
+    }).where(eq(cities.id, existing[0].id));
   }
 }
 
