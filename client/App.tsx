@@ -1,4 +1,4 @@
-import React, { useEffect, useCallback } from "react";
+import React, { useEffect, useCallback, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { NavigationContainer, DefaultTheme, DarkTheme, LinkingOptions } from "@react-navigation/native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -89,12 +89,25 @@ export default function App() {
     ...Ionicons.font,
     ...MaterialIcons.font,
   });
+  const [fontLoadTimedOut, setFontLoadTimedOut] = useState(false);
+
+  // A stalled native font asset download must not keep both app variants on
+  // the branded splash screen forever. The app can use system fallbacks until
+  // the icon fonts finish loading.
+  useEffect(() => {
+    if (fontsLoaded || fontError) return;
+    const timer = setTimeout(() => {
+      console.warn("Icon fonts did not load in time; starting with system fallbacks.");
+      setFontLoadTimedOut(true);
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [fontsLoaded, fontError]);
 
   const onLayoutRootView = useCallback(async () => {
-    if (fontsLoaded || fontError) {
+    if (fontsLoaded || fontError || fontLoadTimedOut) {
       await SplashScreen.hideAsync();
     }
-  }, [fontsLoaded, fontError]);
+  }, [fontsLoaded, fontError, fontLoadTimedOut]);
 
   useEffect(() => {
     if (fontError) {
@@ -102,7 +115,7 @@ export default function App() {
     }
   }, [fontError]);
 
-  if (!fontsLoaded && !fontError) {
+  if (!fontsLoaded && !fontError && !fontLoadTimedOut) {
     return null;
   }
 
