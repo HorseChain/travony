@@ -908,7 +908,7 @@ streamShareRouter.get("/live/:postId", (req, res) => {
         '<div id="status-text">' + text + "</div>" +
         '<div class="logo">TRAVONY</div>' +
         '<div class="sub">No sign-in required</div>' +
-        '<a class="app-cta" id="app-cta" href="https://travony.app" target="_blank" rel="noopener">Get the Travony app</a>';
+        '<a class="app-cta" id="app-cta" href="https://noderoad.net" target="_blank" rel="noopener">Get the Travony app</a>';
     }
 
     function showVideo() {

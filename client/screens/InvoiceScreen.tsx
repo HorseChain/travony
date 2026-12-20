@@ -1,3 +1,4 @@
+import { SignedReceiptCard } from "@/components/SignedReceiptCard";
 import React, { useState } from "react";
 import {
   View,
@@ -125,7 +126,7 @@ export default function InvoiceScreen() {
     
     const fare = ride.actualFare || ride.estimatedFare || "0";
     const currency = invoice?.currency || ride.currencySymbol || "AED";
-    const message = `Travony Route Receipt\n\nInvoice: ${invoice.invoiceNumber}\nDate: ${formatDate(ride.completedAt || ride.createdAt)}\n\nFrom: ${ride.pickupAddress}\nTo: ${ride.dropoffAddress}\n\nDistance: ${ride.distance || "0"} km\nDuration: ${formatDuration(ride.duration)}\n\nTotal: ${currency} ${fare}\nPayment: ${getPaymentMethodLabel(ride.paymentMethod)}\n\n${ride.blockchainHash ? `Blockchain Verified: ${ride.blockchainHash.slice(0, 20)}...` : ""}`;
+    const message = `Travony Route Receipt\n\nInvoice: ${invoice.invoiceNumber}\nDate: ${formatDate(ride.completedAt || ride.createdAt)}\n\nFrom: ${ride.pickupAddress}\nTo: ${ride.dropoffAddress}\n\nDistance: ${ride.distance || "0"} km\nDuration: ${formatDuration(ride.duration)}\n\nTotal: ${currency} ${fare}\nPayment: ${getPaymentMethodLabel(ride.paymentMethod)}\n\nSigned receipt and public ledger: noderoad.net/ledger`;
     
     try {
       await Share.share({ message });
@@ -182,7 +183,6 @@ export default function InvoiceScreen() {
   const platformFee = ride.platformFee || (parseFloat(fare) * 0.1).toFixed(2);
   const driverEarnings = ride.driverEarnings || (parseFloat(fare) * 0.9).toFixed(2);
   const currencySymbol = invoice?.currency || ride.currencySymbol || "AED";
-  const blockchainShort = ride.blockchainHash ? ride.blockchainHash.slice(0, 8) : null;
 
   return (
     <ThemedView style={styles.container}>
@@ -329,12 +329,12 @@ export default function InvoiceScreen() {
             <View style={[styles.verifiedRow, { borderTopColor: theme.border + "60" }]}>
               <Ionicons name="link-outline" size={13} color={theme.textMuted} />
               <ThemedText style={[styles.verifiedText, { color: theme.textMuted }]}>
-                {blockchainShort
-                  ? `Verified by Travony Network · ${blockchainShort}`
-                  : "Verified by Travony Network"}
+                Recorded on the Travony public ledger
               </ThemedText>
             </View>
           </View>
+
+          <SignedReceiptCard rideId={ride.id} />
 
           <View style={[styles.carbonSection, { backgroundColor: theme.evGreen + "15", borderColor: theme.evGreen + "30", borderWidth: 1 }]}>
             <View style={styles.carbonHeader}>

@@ -13,6 +13,7 @@ import OpenClawScreen from "@/screens/OpenClawScreen";
 import HubDetailScreen from "@/screens/HubDetailScreen";
 import CoffeeScreen from "@/screens/CoffeeScreen";
 import ScheduledArrivalsScreen from "@/screens/ScheduledArrivalsScreen";
+import NameTheMomentScreen from "@/screens/NameTheMomentScreen";
 import PrayerRidesScreen from "@/screens/PrayerRidesScreen";
 import CarProfileScreen from "@/screens/CarProfileScreen";
 import StreamHighlightsScreen from "@/screens/StreamHighlightsScreen";
@@ -22,8 +23,8 @@ import TravonyTVScreen from "@/screens/TravonyTVScreen";
 import { useScreenOptions } from "@/hooks/useScreenOptions";
 
 export type HomeStackParamList = {
-  // TikTok-style hook feed — first thing users see when they open the app.
-  // Booking params forwarded here are immediately delegated to AssistantHome.
+  // The chat — the single front door of T Ride. Booking handoffs
+  // (SelectLocation, Book Again) land here with a chosen drop-off.
   Home: {
     selectedLocation?: {
       type: "pickup" | "dropoff";
@@ -37,7 +38,10 @@ export type HomeStackParamList = {
       lng: number;
     };
   } | undefined;
-  // AI assistant chat (formerly the Home route)
+  // Old discovery feed. Still registered so nothing that links to it crashes,
+  // but it is no longer the landing screen.
+  HookFeed: undefined;
+  // Alias of the chat for older links.
   AssistantHome: {
     selectedLocation?: {
       type: "pickup" | "dropoff";
@@ -77,6 +81,7 @@ export type HomeStackParamList = {
   HubDetail: { hubId: string; hubName: string };
   Coffee: undefined;
   ScheduledArrivals: undefined;
+  NameTheMoment: undefined;
   PrayerRides: undefined;
   // Talking-car persona: public car profile + talk-to-the-car chat
   CarProfile: { vehicleId: string };
@@ -95,13 +100,17 @@ export default function HomeStackNavigator() {
 
   return (
     <Stack.Navigator screenOptions={screenOptions}>
-      {/* TikTok-style hook feed — the new Home */}
+      {/* Chat-first home: one conversation, everything else in the side menu */}
       <Stack.Screen
         name="Home"
+        component={AssistantHomeScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="HookFeed"
         component={HookFeedScreen}
         options={{ headerShown: false }}
       />
-      {/* AI assistant chat */}
       <Stack.Screen
         name="AssistantHome"
         component={AssistantHomeScreen}
@@ -167,6 +176,11 @@ export default function HomeStackNavigator() {
         name="ScheduledArrivals"
         component={ScheduledArrivalsScreen}
         options={{ headerTitle: "On-Time Arrivals" }}
+      />
+      <Stack.Screen
+        name="NameTheMoment"
+        component={NameTheMomentScreen}
+        options={{ headerTitle: "Name the Moment" }}
       />
       <Stack.Screen
         name="PrayerRides"

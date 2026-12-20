@@ -24,6 +24,7 @@ import { calculateOptimalPrice } from "./aiEngine";
 import * as intentEngine from "./intentEngine";
 import { generateRideHash, calculateFeeBreakdown } from "./blockchain";
 import { notifyOnlineDriversOfNewRide } from "./rideNotifications";
+import { cryptoEnabled } from "./featureFlags";
 import { randomUUID, randomBytes } from "crypto";
 import { getRegionByCode, detectRegionFromCoordinates } from "./regionService";
 import { searchSyrianLocations } from "../shared/syriaLocationData";
@@ -534,6 +535,16 @@ export interface CreateBrainRideInput {
   /** Use this exact ride id (must be a fresh UUID) — lets callers persist a
    *  durable intent → ride binding BEFORE the ride exists. */
   presetRideId?: string;
+  /** Extra server-derived ride columns (corridor terms, arrival deadline, hub
+   *  type, locked payout). Never sourced from client input. */
+  rideOverrides?: Record<string, any>;
+  /** Scheduler-created rides (on-time arrivals, prayer rides) must be created
+   *  even while the rider is mid-trip, and must not cancel other pendings. */
+  skipEngagedGuard?: boolean;
+  /** Runs right after the ride row exists (still under the per-user lock).
+   *  Return { broadcast: false } to hold the driver broadcast (e.g. a rider
+   *  who joined an already-broadcast corridor group). */
+  onCreated?: (ride: any) => Promise<{ broadcast?: boolean } | void>;
 }
 
 export interface CreateBrainRideResult {
@@ -554,6 +565,9 @@ export interface CreateBrainRideResult {
 export async function createBrainRide(input: CreateBrainRideInput): Promise<CreateBrainRideResult> {
   const { userId, pickup, dropoff, choice, quote, channel } = input;
   const paymentMethod = input.paymentMethod || "cash";
+  if (paymentMethod === "usdt" && !cryptoEnabled()) {
+    throw new Error("Crypto payments are not available. Choose cash.");
+  }
 
   // Serialize bookings per user with a transaction-scoped advisory lock so a
   // double-submitted web form or a retried webhook can never slip two rides
@@ -564,9 +578,11 @@ export async function createBrainRide(input: CreateBrainRideInput): Promise<Crea
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${userId}))`);
 
   await storage.expireStaleRides().catch(() => {});
-  const engaged = await getEngagedRideForUser(userId);
-  if (engaged) throw new EngagedRideError(engaged);
-  await cancelPendingRidesForUser(userId);
+  if (!input.skipEngagedGuard) {
+    const engaged = await getEngagedRideForUser(userId);
+    if (engaged) throw new EngagedRideError(engaged);
+    await cancelPendingRidesForUser(userId);
+  }
 
   const fare = choice.fare;
   const fees = calculateFeeBreakdown(fare, quote.feePercent ?? 10);
@@ -624,9 +640,20 @@ export async function createBrainRide(input: CreateBrainRideInput): Promise<Crea
     currency: quote.currency || "AED",
     regionCode: quote.regionCode || "AE",
     riderPriority: "reliable",
-    ...(input.withShareToken ? { shareToken: `share_${randomUUID().replace(/-/g, "").substring(0, 16)}` } : {}),
+    // The guaranteed driver payout is locked here, at booking, and shown on
+    // the driver's ride card. Overrides (corridors) may replace it.
+    lockedDriverPayout: fees.driverShare.toFixed(2),
+    // 128-bit unguessable capability token for the public tracking link.
+    ...(input.withShareToken ? { shareToken: `share_${randomUUID().replace(/-/g, "")}` } : {}),
     ...intentData,
+    ...(input.rideOverrides || {}),
   } as any);
+
+  let broadcast = true;
+  if (input.onCreated) {
+    const hook = await input.onCreated(ride);
+    if (hook && hook.broadcast === false) broadcast = false;
+  }
 
   // Matched-driver display info for the confirmation message/screen.
   let driverInfo: CreateBrainRideResult["driverInfo"];
@@ -652,7 +679,7 @@ export async function createBrainRide(input: CreateBrainRideInput): Promise<Crea
 
   // Broadcast to EVERY approved + online driver — pending-rides is a broadcast
   // model. Crypto rides wait for the payment IPN instead.
-  if (paymentMethod !== "usdt") {
+  if (paymentMethod !== "usdt" && broadcast) {
     await notifyOnlineDriversOfNewRide(ride.id).catch((error) =>
       console.error(`[BookingBrain:${channel}] broadcast notify error:`, error),
     );

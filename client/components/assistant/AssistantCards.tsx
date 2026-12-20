@@ -57,6 +57,7 @@ export type AssistantCardData =
   | { type: "ladder"; targetName: string; totalContributed: number; currency: string; progressPercent: number; qualified: boolean; agentMessage: string }
   | { type: "pending_rides"; rides: Array<{ id: string; pickup: string; dropoff: string; fare: string; distance: string | null }> }
   | { type: "coffee_orders"; orders: Array<{ id: string; item: string; size: string | null; type: string | null; totalAmount: string | null; deliveryAddress: string | null }> }
+  | { type: "live"; streams: Array<{ postId: string; name: string; city: string | null; viewerCount: number }> }
   | { type: "trending"; routes: Array<{ label: string; city: string | null; rising: boolean }>; terms: Array<{ label: string }> };
 
 export interface AssistantCardHandlers {
@@ -381,23 +382,106 @@ function PlacesCard({
 // ---------------------------------------------------------------------------
 // Simple action card (open map / saved places).
 // ---------------------------------------------------------------------------
+const ACTION_ICONS: Record<string, string> = {
+  open_saved_addresses: "bookmark-outline",
+  open_map: "map-outline",
+  open_wallet: "wallet-outline",
+  open_trips: "time-outline",
+  open_live: "radio-outline",
+  open_rewards: "gift-outline",
+  open_settings: "settings-outline",
+  open_help: "help-buoy-outline",
+  go_live: "videocam-outline",
+};
+
 function ActionCard({ card }: { card: Extract<AssistantCardData, { type: "action" }> }) {
   const navigation = useNavigation<any>();
   const go = () => {
-    if (card.action === "open_saved_addresses") {
-      navigation.getParent()?.navigate("ProfileTab", { screen: "SavedAddresses" });
-    } else {
-      navigation.navigate("MapHome", {});
+    const tabs = navigation.getParent();
+    switch (card.action) {
+      case "open_saved_addresses":
+        tabs?.navigate("ProfileTab", { screen: "SavedAddresses" });
+        break;
+      case "open_wallet":
+        tabs?.navigate("WalletTab");
+        break;
+      case "open_trips":
+        tabs?.navigate("BookingsTab");
+        break;
+      case "open_live":
+        tabs?.navigate("SocialTab");
+        break;
+      case "open_rewards":
+        tabs?.navigate("ProfileTab", { screen: "Rewards", initial: false });
+        break;
+      case "open_settings":
+        tabs?.navigate("ProfileTab", { screen: "Settings", initial: false });
+        break;
+      case "open_help":
+        tabs?.navigate("ProfileTab", { screen: "Help", initial: false });
+        break;
+      case "go_live":
+        navigation.navigate("GoLive", {});
+        break;
+      default:
+        navigation.navigate("MapHome", {});
     }
   };
   return (
     <CardShell>
-      <RowButton
-        label={card.label}
-        icon={card.action === "open_saved_addresses" ? "bookmark-outline" : "map-outline"}
-        onPress={go}
-        tone="primary"
-      />
+      <RowButton label={card.label} icon={ACTION_ICONS[card.action] || "map-outline"} onPress={go} tone="primary" />
+    </CardShell>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Live card — who is broadcasting right now; tap to watch.
+// ---------------------------------------------------------------------------
+function LiveStreamsCard({ card }: { card: Extract<AssistantCardData, { type: "live" }> }) {
+  const { theme } = useTheme();
+  const navigation = useNavigation<any>();
+  const tabs = navigation.getParent();
+  if (card.streams.length === 0) {
+    return (
+      <CardShell>
+        <ThemedText style={[styles.emptyLine, { color: theme.textMuted }]}>Nobody is live right now.</ThemedText>
+        <RowButton label="Go live" icon="videocam-outline" onPress={() => navigation.navigate("GoLive", {})} />
+      </CardShell>
+    );
+  }
+  return (
+    <CardShell>
+      {card.streams.map((st, i) => (
+        <Pressable
+          key={st.postId}
+          onPress={() =>
+            tabs?.navigate("SocialTab", {
+              screen: "AgoraStreamViewer",
+              params: { postId: st.postId, name: st.name },
+              initial: false,
+            })
+          }
+          accessibilityRole="button"
+          accessibilityLabel={`Watch ${st.name}${st.city ? ` in ${st.city}` : ""}`}
+          style={({ pressed }) => [
+            styles.placeRow,
+            { borderBottomColor: theme.border, opacity: pressed ? 0.8 : 1 },
+            i === card.streams.length - 1 ? { borderBottomWidth: 0 } : null,
+          ]}
+        >
+          <View style={styles.liveDot} />
+          <View style={{ flex: 1 }}>
+            <ThemedText style={styles.placeLabel} numberOfLines={1}>
+              {st.name}
+            </ThemedText>
+            <ThemedText style={[styles.placeReason, { color: theme.textMuted }]} numberOfLines={1}>
+              {st.city || "On the road"}
+              {st.viewerCount > 0 ? ` · ${st.viewerCount} watching` : ""}
+            </ThemedText>
+          </View>
+          <Ionicons name="play-circle-outline" size={22} color={theme.primary} />
+        </Pressable>
+      ))}
     </CardShell>
   );
 }
@@ -621,7 +705,7 @@ function RewardsCard({ card }: { card: Extract<AssistantCardData, { type: "rewar
           </ThemedText>
         </View>
       ) : null}
-      <RowButton label="Open Rewards" icon="star-outline" onPress={() => navigation.navigate("Rewards")} tone="primary" />
+      <RowButton label="Open Rewards" icon="star-outline" onPress={() => navigation.getParent()?.navigate("ProfileTab", { screen: "Rewards", initial: false })} tone="primary" />
     </CardShell>
   );
 }
@@ -658,7 +742,7 @@ function MissionsCard({ card }: { card: Extract<AssistantCardData, { type: "miss
           </ThemedText>
         </View>
       ))}
-      <RowButton label="Rewards hub" icon="star-outline" onPress={() => navigation.navigate("Rewards")} tone="primary" />
+      <RowButton label="Rewards hub" icon="star-outline" onPress={() => navigation.getParent()?.navigate("ProfileTab", { screen: "Rewards", initial: false })} tone="primary" />
     </CardShell>
   );
 }
@@ -895,12 +979,20 @@ export function AssistantCard({
       return FEATURES.coffee ? <CoffeeOrdersCard card={card} /> : null;
     case "trending":
       return <TrendingCard card={card} />;
+    case "live":
+      return <LiveStreamsCard card={card} />;
     default:
       return null;
   }
 }
 
 const styles = StyleSheet.create({
+  liveDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: "#E5484D",
+  },
   card: {
     borderRadius: BorderRadius.lg,
     borderWidth: StyleSheet.hairlineWidth,

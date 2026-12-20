@@ -7,8 +7,13 @@ import {
   assistantInteractions,
   prayerRideSubscriptions,
   scheduledArrivals,
+  ridePosts,
+  users,
 } from "@shared/schema";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
+import { getAgoraViewerCount } from "./agoraStreaming";
+import { getOrCreateAccount, CHECKIN_SCHEDULE } from "./rewardsService";
+import { saveTurn } from "./assistantConversations";
 import { calculateOptimalPrice } from "./aiEngine";
 import { detectRegionFromCoordinates, getRegionByCode } from "./regionService";
 import { getRiderDestinationSuggestions } from "./intentEngine";
@@ -92,6 +97,11 @@ const INTENTS = [
   "ride_history",
   "active_ride",
   "open_map",
+  "live_now",
+  "go_live",
+  "rewards",
+  "open_settings",
+  "open_help",
   "help",
 ] as const;
 type AssistantIntent = (typeof INTENTS)[number];
@@ -104,7 +114,7 @@ interface ParsedMessage {
 
 // Fast deterministic keyword parser. Chip taps send exact phrases, and common
 // free text is caught here without an LLM round-trip.
-function keywordParse(text: string): ParsedMessage | null {
+export function keywordParse(text: string): ParsedMessage | null {
   const t = text.trim().toLowerCase();
   if (!t) return { intent: "help", destination: null, reply: null };
 
@@ -124,6 +134,22 @@ function keywordParse(text: string): ParsedMessage | null {
   }
   if (hasAny("schedule", "arrive by", "arrival", "on time", "on-time")) {
     return { intent: "schedule_arrival", destination: null, reply: null };
+  }
+  if (hasAny("go live", "start a live", "start streaming", "start a stream", "broadcast my")) {
+    return { intent: "go_live", destination: null, reply: null };
+  }
+  const heading = /(take me to|ride to|go to|drive me to|bring me to|book (?:a )?ride to)\s/.test(t);
+  if (!heading && (/\blive\b/.test(t) || hasAny("who is streaming", "watch someone", "streams"))) {
+    return { intent: "live_now", destination: null, reply: null };
+  }
+  if (hasAny("reward", "my coins", "check in", "check-in", "streak", "diamonds", "missions")) {
+    return { intent: "rewards", destination: null, reply: null };
+  }
+  if (hasAny("settings", "my profile", "my account", "privacy", "emergency contact", "sign out", "log out", "logout")) {
+    return { intent: "open_settings", destination: null, reply: null };
+  }
+  if (hasAny("support", "customer service", "contact you", "report a problem", "something went wrong")) {
+    return { intent: "open_help", destination: null, reply: null };
   }
   if (hasAny("wallet", "balance", "top up", "topup", "payment method")) {
     return { intent: "wallet", destination: null, reply: null };
@@ -187,7 +213,7 @@ async function llmParse(text: string, history: HistoryEntry[] = []): Promise<Par
 Your task here: map the user's LATEST message to EXACTLY ONE intent from this closed set:
 ${INTENTS.join(", ")}
 
-Meanings: book_ride = wants a ride somewhere (put the destination phrase, if any, in "destination"); go_home = wants to go to their saved home; go_work = saved work; order_coffee = coffee/drinks; prayer_ride = mosque/prayer rides; schedule_arrival = arrive somewhere on time / scheduled rides; wallet = balance, payments, top-up; ride_history = past trips, receipts, invoices; active_ride = asking about their current ride/driver; open_map = wants to pick a place on the map; help = anything else including general questions about Travony.
+Meanings: book_ride = wants a ride somewhere (put the destination phrase, if any, in "destination"); go_home = wants to go to their saved home; go_work = saved work; order_coffee = coffee/drinks; prayer_ride = mosque/prayer rides; schedule_arrival = arrive somewhere on time / scheduled rides; wallet = balance, payments, top-up; ride_history = past trips, receipts, invoices; active_ride = asking about their current ride/driver; open_map = wants to pick a place on the map; live_now = wants to see or watch who is live right now; go_live = wants to start their own live broadcast; rewards = coins, daily check-in, missions; open_settings = profile, account, privacy or settings; open_help = wants customer support or to report a problem; help = anything else including general questions about Travony.
 
 Also write "reply": ONE short, warm sentence acknowledging the request. STRICT RULES for reply: no numbers or digits of any kind, no prices, no promises about timing, no emojis.
 
@@ -219,7 +245,7 @@ Respond ONLY as JSON: {"intent": string, "destination": string|null, "reply": st
 
 // For general/conversational messages (help intent) — the LLM writes a full
 // reply using the conversation history. The honesty guard still applies.
-async function conversationalReply(text: string, history: HistoryEntry[]): Promise<string | null> {
+export async function conversationalReply(text: string, history: HistoryEntry[]): Promise<string | null> {
   const client = getOpenAI();
   if (!client) return null;
   try {
@@ -534,6 +560,122 @@ async function buildArrivalCard(userId: string) {
   };
 }
 
+// Live streams happening right now — same source and privacy rules as the
+// public landing feed: name, city and viewer count only, never coordinates.
+export async function buildLiveCard() {
+  const posts = await db
+    .select({
+      postId: ridePosts.id,
+      name: users.name,
+      city: ridePosts.cityName,
+      startedAt: ridePosts.createdAt,
+    })
+    .from(ridePosts)
+    .innerJoin(users, eq(users.id, ridePosts.userId))
+    .where(
+      and(
+        eq(ridePosts.type, "stream"),
+        isNull(ridePosts.endedAt),
+        eq(ridePosts.streamProvider, "agora"),
+        eq(ridePosts.isLive, true)
+      )
+    )
+    .orderBy(desc(ridePosts.createdAt))
+    .limit(6);
+  return {
+    type: "live" as const,
+    streams: posts.map((p) => ({
+      postId: p.postId,
+      name: (p.name || "Driver").split(" ")[0],
+      city: p.city || null,
+      viewerCount: getAgoraViewerCount(p.postId),
+    })),
+  };
+}
+
+async function buildRewardsCard(userId: string) {
+  const acct = await getOrCreateAccount(userId);
+  const today = new Date().toISOString().slice(0, 10);
+  const streakDay = acct?.streakDay || 0;
+  const checkedInToday = acct?.lastCheckInDate === today;
+  const nextDay = checkedInToday ? streakDay : streakDay + 1;
+  const nextCheckInCoins = CHECKIN_SCHEDULE[(Math.max(nextDay, 1) - 1) % CHECKIN_SCHEDULE.length];
+  const coins = acct?.coins || 0;
+  const diamonds = acct?.diamonds || 0;
+  return {
+    type: "rewards" as const,
+    coins,
+    diamonds,
+    streakDay,
+    checkedInToday,
+    nextCheckInCoins,
+    cashableAed: (diamonds * 0.05).toFixed(2),
+  };
+}
+
+// Lookup intents are read-only and can be answered side by side in one reply
+// ("show my wallet and who's live"). Booking intents never combine.
+const LOOKUP_INTENTS: AssistantIntent[] = ["wallet", "ride_history", "live_now", "rewards", "active_ride"];
+
+async function buildLookupCard(userId: string, intent: AssistantIntent): Promise<any | null> {
+  switch (intent) {
+    case "wallet":
+      return buildWalletCard(userId);
+    case "ride_history":
+      return buildRidesCard(userId);
+    case "live_now":
+      return buildLiveCard();
+    case "rewards":
+      return buildRewardsCard(userId);
+    case "active_ride": {
+      const active = await findActiveRide(userId);
+      return active ? { type: "live_ride", rideId: active.id, status: active.status } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+// Quiet follow-up chips offered after a reply. Deterministic and short: the
+// next most useful thing, never a menu.
+export interface FollowUp {
+  id: string;
+  label: string;
+  icon: string;
+  message: string;
+}
+const FOLLOW_UPS: Record<string, FollowUp[]> = {
+  book_ride: [
+    { id: "fu_wallet", label: "My wallet", icon: "wallet-outline", message: "Show my wallet" },
+    { id: "fu_live", label: "Who's live", icon: "radio-outline", message: "Who is live now" },
+  ],
+  wallet: [
+    { id: "fu_trips", label: "Recent trips", icon: "time-outline", message: "Show my recent trips" },
+    { id: "fu_ride", label: "Book a ride", icon: "car-outline", message: "Book a ride" },
+  ],
+  ride_history: [
+    { id: "fu_wallet", label: "My wallet", icon: "wallet-outline", message: "Show my wallet" },
+    { id: "fu_ride", label: "Book a ride", icon: "car-outline", message: "Book a ride" },
+  ],
+  live_now: [
+    { id: "fu_ride", label: "Book a ride", icon: "car-outline", message: "Book a ride" },
+    { id: "fu_golive", label: "Go live", icon: "videocam-outline", message: "Go live" },
+  ],
+  rewards: [
+    { id: "fu_live", label: "Who's live", icon: "radio-outline", message: "Who is live now" },
+    { id: "fu_wallet", label: "My wallet", icon: "wallet-outline", message: "Show my wallet" },
+  ],
+  active_ride: [
+    { id: "fu_trips", label: "Recent trips", icon: "time-outline", message: "Show my recent trips" },
+  ],
+  help: [
+    { id: "fu_ride", label: "Book a ride", icon: "car-outline", message: "Book a ride" },
+    { id: "fu_live", label: "Who's live", icon: "radio-outline", message: "Who is live now" },
+  ],
+};
+FOLLOW_UPS.go_home = FOLLOW_UPS.book_ride;
+FOLLOW_UPS.go_work = FOLLOW_UPS.book_ride;
+
 // ---------- interaction logging ----------
 async function logInteraction(
   userId: string,
@@ -709,7 +851,11 @@ export interface AssistantTurnInput {
 
 export interface AssistantTurnResult {
   reply: string;
+  /** Primary card (kept for the voice loop and older clients). */
   card: any;
+  /** All cards for this reply, primary first — at most two. */
+  cards: any[];
+  followUps: FollowUp[];
   intent: AssistantIntent;
 }
 
@@ -883,6 +1029,40 @@ export async function runAssistantTurn(
         break;
       }
 
+      case "live_now": {
+        card = await buildLiveCard();
+        if (!reply)
+          reply =
+            card.streams.length > 0
+              ? "Here's who's live right now:"
+              : "Nobody is live right this second. Check back soon, or go live yourself.";
+        break;
+      }
+
+      case "go_live": {
+        card = { type: "action", action: "go_live", label: "Start a live ride" };
+        if (!reply) reply = "Ready when you are. Your viewers see only what you choose to share:";
+        break;
+      }
+
+      case "rewards": {
+        card = await buildRewardsCard(userId);
+        if (!reply) reply = "Here are your rewards:";
+        break;
+      }
+
+      case "open_settings": {
+        card = { type: "action", action: "open_settings", label: "Open settings" };
+        if (!reply) reply = "Your profile, privacy and account settings are one tap away:";
+        break;
+      }
+
+      case "open_help": {
+        card = { type: "action", action: "open_help", label: "Contact support" };
+        if (!reply) reply = "I'm sorry something went wrong. Support can help you directly:";
+        break;
+      }
+
       case "open_map": {
         card = { type: "action", action: "open_map", label: "Open map" };
         if (!reply) reply = "Opening the map view:";
@@ -910,7 +1090,34 @@ export async function runAssistantTurn(
       dow,
     });
 
-  return { reply, card, intent: parsed.intent };
+  // 4) Cross-feature reply: when the message asks for two read-only things
+  // ("show my wallet and who's live"), answer both with at most two cards.
+  const cards: any[] = card ? [card] : [];
+  if (!explicitDest && text.length <= 200 && LOOKUP_INTENTS.includes(parsed.intent)) {
+    const segments = text.split(/\b(?:and|also|then|plus)\b|&|,/i).map((x) => x.trim()).filter(Boolean);
+    if (segments.length > 1) {
+      for (const seg of segments) {
+        const p = keywordParse(seg);
+        if (!p || p.intent === parsed.intent || !LOOKUP_INTENTS.includes(p.intent)) continue;
+        try {
+          const extra = await buildLookupCard(userId, p.intent);
+          if (extra) {
+            cards.push(extra);
+            reply = "Here's what you asked for:";
+            break;
+          }
+        } catch (err) {
+          console.error("[assistant] secondary card failed:", err);
+        }
+      }
+    }
+  }
+
+  const followUps = (FOLLOW_UPS[parsed.intent] || []).filter(
+    (f) => !cards.some((c) => c?.type === (f.id === "fu_wallet" ? "wallet" : f.id === "fu_live" ? "live" : f.id === "fu_trips" ? "rides" : "__none"))
+  );
+
+  return { reply, card: cards[0] || null, cards, followUps, intent: parsed.intent };
 }
 
 // ============================================================================
@@ -954,7 +1161,23 @@ router.post("/api/assistant/message", async (req: any, res) => {
       tzOffset: parseIntParam(req.body.tzOffset),
     });
 
-    res.json(result);
+    // Save the exchange to the user's chat history. A storage hiccup must not
+    // lose the reply the rider is waiting for, so it is logged and the reply
+    // goes out without a conversation id.
+    let conversationId: string | null = null;
+    try {
+      conversationId = await saveTurn(
+        session.userId,
+        typeof req.body.conversationId === "string" ? req.body.conversationId : null,
+        text,
+        result.reply,
+        result.cards
+      );
+    } catch (err) {
+      console.error("[assistant] saving conversation failed:", err);
+    }
+
+    res.json({ ...result, conversationId });
   } catch (error: any) {
     console.error("[assistant] message failed:", error);
     res.status(500).json({ message: error.message || "Assistant failed" });

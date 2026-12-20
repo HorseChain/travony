@@ -57,8 +57,32 @@ export async function matchDriverLeadByPhone(
 // "+971 50 123 4567" and a registration phone " +97150-1234567 " both resolve
 // to the same "+97150123 4567"→"+971501234567" canonical form.
 // ---------------------------------------------------------------------------
-function normalisePhone(raw: string): string {
+export function normalisePhone(raw: string): string {
   return raw.replace(/\s+/g, "").replace(/[^+\d]/g, "");
+}
+
+// ---------------------------------------------------------------------------
+// markLeadOptedOut — called from the Twilio inbound-SMS webhook when a lead
+// replies STOP/UNSUBSCRIBE/etc. Marks the matching driver_leads row (any
+// status, not just pending/contacted — an opt-out always wins) so autopilot's
+// playDriverCreatorRecruit (status IN ('pending','contacted')) and any future
+// outbound text never contacts this number again. Returns true if a row was
+// updated.
+// ---------------------------------------------------------------------------
+export async function markLeadOptedOut(phone: string): Promise<boolean> {
+  const normalised = normalisePhone(phone);
+  if (normalised.length < 7) return false;
+  try {
+    const result = await db
+      .update(driverLeads)
+      .set({ status: "opted_out", updatedAt: new Date() })
+      .where(dsql`${driverLeads.phone} = ${normalised} AND ${driverLeads.status} != 'opted_out'`)
+      .returning({ id: driverLeads.id });
+    return result.length > 0;
+  } catch (err: any) {
+    console.error(`[driverLeads] markLeadOptedOut failed for ${normalised}: ${err.message}`);
+    return false;
+  }
 }
 
 export const driverLeadsRouter = Router();

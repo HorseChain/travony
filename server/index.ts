@@ -230,12 +230,28 @@ function configureExpoAndLanding(app: express.Application) {
   const landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
   // New main landing page (noderoad.net): the Live Local Journeys page.
   // Served to browsers at "/" — Expo Go manifest requests on "/" are untouched.
-  const ontimeLandingPath = path.resolve(
-    process.cwd(), "server", "templates", "ontime-landing.html",
-  );
-  const ontimeLandingTemplate = fs.existsSync(ontimeLandingPath)
-    ? fs.readFileSync(ontimeLandingPath, "utf-8")
-    : null;
+  const homePath = path.resolve(process.cwd(), "server", "templates", "home.html");
+  const homeTemplate = fs.existsSync(homePath) ? fs.readFileSync(homePath, "utf-8") : null;
+  // Counters ("The network", live stats) are cut out of the page on the server
+  // until there are more than 1,000 real completed rides, so no empty or zero
+  // counter ever reaches the browser. Demo, review and test rides do not count.
+  const COUNTER_THRESHOLD = 1000;
+  const renderHome = async (): Promise<string> => {
+    let showCounters = false;
+    try {
+      const { realCompletedRideCount } = await import("./rideLedger");
+      showCounters = (await realCompletedRideCount()) > COUNTER_THRESHOLD;
+    } catch (err) {
+      console.error("[home] could not count completed rides; hiding counters:", err);
+    }
+    return showCounters
+      ? homeTemplate!.replace(/<!--COUNTERS_(START|END)-->/g, "")
+      : homeTemplate!.replace(/<!--COUNTERS_START-->[\s\S]*?<!--COUNTERS_END-->/g, "");
+  };
+  // noderoad.net "/" is the same chat as the T Ride app. The previous
+  // marketing page stays reachable at /explore.
+  const chatHomePath = path.resolve(process.cwd(), "server", "templates", "chat-home.html");
+  const chatHomeTemplate = fs.existsSync(chatHomePath) ? fs.readFileSync(chatHomePath, "utf-8") : null;
   const adminDashboardTemplate = fs.existsSync(adminTemplatePath) 
     ? fs.readFileSync(adminTemplatePath, "utf-8") 
     : null;
@@ -533,6 +549,16 @@ function configureExpoAndLanding(app: express.Application) {
       log(`Expo request: ${req.method} ${req.path} platform=${expoPlatform || 'none'} runtime=${expoRuntimeVersion || 'none'} ua=${userAgent.slice(0, 50)}`);
     }
 
+    if (req.path === "/explore" && homeTemplate) {
+      return renderHome()
+        .then((html) => {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "no-cache, must-revalidate");
+          res.status(200).send(html);
+        })
+        .catch(next);
+    }
+
     if (req.path !== "/" && req.path !== "/manifest") {
       return next();
     }
@@ -543,10 +569,19 @@ function configureExpoAndLanding(app: express.Application) {
     }
 
     if (req.path === "/") {
-      if (ontimeLandingTemplate) {
+      if (chatHomeTemplate) {
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.setHeader("Cache-Control", "no-cache, must-revalidate");
-        return res.status(200).send(ontimeLandingTemplate);
+        return res.status(200).send(chatHomeTemplate);
+      }
+      if (homeTemplate) {
+        return renderHome()
+          .then((html) => {
+            res.setHeader("Content-Type", "text/html; charset=utf-8");
+            res.setHeader("Cache-Control", "no-cache, must-revalidate");
+            res.status(200).send(html);
+          })
+          .catch(next);
       }
       return serveLandingPage({
         req,

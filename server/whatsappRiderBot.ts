@@ -10,6 +10,7 @@
  * Also handles voice notes: incoming audio is transcribed and processed as
  * text, and the reply is ALSO sent back as a voice note in the same language.
  */
+import { publicTrackUrl } from "./trackLinks";
 import { db } from "./db";
 import { telegramBookingSessions } from "@shared/schema";
 import { eq } from "drizzle-orm";
@@ -398,7 +399,7 @@ async function createWaRide(ctx: ReplyCtx, session: WaSession, profileName?: str
     import("./onboardingAgent")
       .then(({ resolveRiderQuote }) => resolveRiderQuote("whatsapp", ctx.phone))
       .catch(() => {});
-    const trackUrl = `${getTravonyBaseUrl()}/track/${ride.shareToken}`;
+    const trackUrl = publicTrackUrl(ride.shareToken);
     const driverPart = driverInfo
       ? `Driver: ${driverInfo.name}\nCar: ${driverInfo.carDesc}${driverInfo.plate ? `\nPlate: ${driverInfo.plate}` : ""}${matchedEtaMin ? `\nETA: about ${matchedEtaMin} min` : ""}`
       : "We're finding your driver — you'll get a message here the moment one accepts.";
@@ -458,7 +459,7 @@ async function handleStatus(ctx: ReplyCtx, session: WaSession): Promise<void> {
     return;
   }
   let text = await brain.describeRideStatusText(ride);
-  if (ride.shareToken) text += `\nTrack live: ${getTravonyBaseUrl()}/track/${ride.shareToken}`;
+  if (ride.shareToken) text += `\nTrack live: ${publicTrackUrl(ride.shareToken)}`;
   await reply(ctx, text);
 }
 
@@ -783,7 +784,7 @@ export async function notifyWhatsAppRiderRideUpdate(rideId: string): Promise<voi
     if (!user?.phone) return;
     if (!user.email || !user.email.endsWith("@wa.travony")) return;
     let text = await brain.describeRideStatusText(ride);
-    if (ride.shareToken) text += `\nTrack live: ${getTravonyBaseUrl()}/track/${ride.shareToken}`;
+    if (ride.shareToken) text += `\nTrack live: ${publicTrackUrl(ride.shareToken)}`;
     // On completion, remember the ride for the SAFETY keyword and append the
     // safety report inline when one already exists (honest — may arrive later).
     if (ride.status === "completed") {

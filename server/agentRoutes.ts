@@ -655,15 +655,34 @@ async function executeTool(
 
       // ── book ─────────────────────────────────────────────────────────────
       case "book_ride": {
-        const { confirm_payload, payment_method } = input;
+        const { confirm_payload } = input;
         if (!confirm_payload) return { error: "No confirmPayload" };
-        const created = await storage.createRide({
-          ...confirm_payload,
-          customerId: userId,
-          paymentMethod: payment_method || "cash",
-        });
-        if (!created) return { error: "Ride creation failed" };
-        return { cards: [{ type: "live_ride", rideId: created.id }], data: { rideId: created.id } };
+        // Same shared booking brain as every other channel. Only the route and
+        // vehicle choice are taken from the card; the fare, fees, payment method
+        // and region are recomputed server-side (never trusted from the payload).
+        const bp = {
+          lat: parseFloat(confirm_payload.pickupLat), lng: parseFloat(confirm_payload.pickupLng),
+          address: String(confirm_payload.pickupAddress || ""),
+        };
+        const bd = {
+          lat: parseFloat(confirm_payload.dropoffLat), lng: parseFloat(confirm_payload.dropoffLng),
+          address: String(confirm_payload.dropoffAddress || ""),
+        };
+        if (![bp.lat, bp.lng, bd.lat, bd.lng].every(Number.isFinite)) return { error: "Invalid ride coordinates" };
+        const brain = await import("./bookingBrain");
+        const quote = await brain.getQuote(bp, bd);
+        const wanted = String(confirm_payload.serviceTypeId || "");
+        const choice = quote.estimates.find((e) => e.type === wanted || e.id === wanted) || quote.estimates[0];
+        if (!choice) return { error: "Could not price this ride" };
+        try {
+          const { ride: created } = await brain.createBrainRide({
+            userId, pickup: bp, dropoff: bd, choice, quote, paymentMethod: "cash", channel: "agent",
+          });
+          return { cards: [{ type: "live_ride", rideId: created.id }], data: { rideId: created.id } };
+        } catch (e: any) {
+          if (e instanceof brain.EngagedRideError) return { error: "You already have an active trip" };
+          throw e;
+        }
       }
 
       // ── cancel ───────────────────────────────────────────────────────────

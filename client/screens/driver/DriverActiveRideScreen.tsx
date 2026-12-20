@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { View, StyleSheet, Pressable, Alert, Linking, Platform, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
@@ -27,6 +27,9 @@ import type { DriverHomeStackParamList } from "@/navigation/driver/DriverHomeSta
 import { MapView, Marker, mapsAvailable } from "@/components/NativeMaps";
 import WebViewMap from "@/components/WebViewMap";
 import LiteTripView from "@/components/LiteTripView";
+import { RideTermsCard, hasRideTerms } from "@/components/driver/RideTermsCard";
+import { recordCheckpoint, queueStatusUpdate, flushTripQueue } from "@/lib/tripCheckpoints";
+import { ApiError } from "@/lib/query-client";
 import { useLiteMode, litePollMs } from "@/hooks/useLiteMode";
 
 type NavigationProp = NativeStackNavigationProp<DriverHomeStackParamList>;
@@ -47,6 +50,18 @@ interface Ride {
   otp?: string;
   isShared?: boolean;
   poolGroupId?: string | null;
+  currency?: string | null;
+  corridorName?: string | null;
+  arrivalDeadline?: string | null;
+  hubType?: string | null;
+  lockedDriverPayout?: string | null;
+  corridorRebate?: string | null;
+  amountDue?: string | null;
+  // Rider's live device GPS while waiting (accepted/arriving only) — sent
+  // directly by the rider's phone, no "drop a pin" message needed.
+  riderLiveLat?: string | number | null;
+  riderLiveLng?: string | number | null;
+  riderLiveUpdatedAt?: string | null;
   customer?: {
     name: string;
     phone?: string;
@@ -161,6 +176,10 @@ export default function DriverActiveRideScreen() {
   const route = useRoute<RouteProps>();
   const queryClient = useQueryClient();
   const mapRef = useRef<any>(null);
+  // Tracks which ride+phase has already auto-opened Google/Apple Maps, so a
+  // transition only ever launches navigation once (polling re-renders the
+  // same status repeatedly and must not re-fire it).
+  const autoNavigatedRef = useRef<Set<string>>(new Set());
 
   const { rideId } = route.params || {};
   const validRideId = typeof rideId === "string" ? rideId : "";
@@ -168,6 +187,9 @@ export default function DriverActiveRideScreen() {
   const { liteMode } = useLiteMode();
 
   const [chatVisible, setChatVisible] = useState(false);
+  // Status changed while the phone was offline: shown immediately, replayed to
+  // the server by the checkpoint queue as soon as a connection returns.
+  const [offlineStatus, setOfflineStatus] = useState<string | null>(null);
   const [showEarningsFlash, setShowEarningsFlash] = useState(false);
   const [postRideFare, setPostRideFare] = useState("");
   const [todayTotal, setTodayTotal] = useState("");
@@ -211,14 +233,31 @@ export default function DriverActiveRideScreen() {
       const updates: any = { status };
       if (status === "started" || status === "in_progress") {
         updates.startedAt = new Date().toISOString();
+        recordCheckpoint(validRideId, "start").catch(() => {});
       } else if (status === "completed") {
         updates.completedAt = new Date().toISOString();
+        recordCheckpoint(validRideId, "end").catch(() => {});
       }
-      return apiRequest(`/api/rides/${validRideId}`, {
-        method: "PATCH",
-        body: JSON.stringify(updates),
-        headers: { "Content-Type": "application/json" },
-      });
+      try {
+        const res = await apiRequest(`/api/rides/${validRideId}`, {
+          method: "PATCH",
+          body: JSON.stringify(updates),
+          headers: { "Content-Type": "application/json" },
+        });
+        setOfflineStatus(null);
+        // Online again: push any earlier checkpoints that were waiting.
+        flushTripQueue().catch(() => {});
+        return res;
+      } catch (e) {
+        // A tunnel or dead zone must never block starting or finishing a ride.
+        if (e instanceof ApiError && e.code === "NETWORK_ERROR" && (status === "started" || status === "completed")) {
+          await queueStatusUpdate(validRideId, status);
+          setOfflineStatus(status);
+          Alert.alert("Saved on your phone", "No signal right now. The trip is recorded and will sync automatically when you are back online.");
+          return { ...(ride as any), status };
+        }
+        throw e;
+      }
     },
     onSuccess: async (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/rides", validRideId] });
@@ -275,9 +314,11 @@ export default function DriverActiveRideScreen() {
     transform: [{ translateY: earningsTranslate.value }],
   }));
 
+  const rideStatus = offlineStatus ?? ride?.status;
+
   const getStatusInfo = () => {
     if (!ride) return { title: "Loading...", subtitle: "", action: "", nextStatus: null as RideStatus | null };
-    switch (ride.status) {
+    switch (rideStatus) {
       case "accepted":
         return {
           title: "Navigate to Pickup",
@@ -303,7 +344,7 @@ export default function DriverActiveRideScreen() {
       default:
         return {
           title: "Ride Status",
-          subtitle: ride.status,
+          subtitle: rideStatus ?? "",
           action: "",
           nextStatus: null as RideStatus | null,
         };
@@ -320,12 +361,47 @@ export default function DriverActiveRideScreen() {
     }
   };
 
+  // A live location is only trusted for a few minutes — after that the rider
+  // may have moved or closed the app, so the originally booked pin is safer.
+  const RIDER_LIVE_LOCATION_FRESH_MS = 3 * 60 * 1000;
+  const riderLiveFresh =
+    !!ride?.riderLiveUpdatedAt &&
+    Date.now() - new Date(ride.riderLiveUpdatedAt).getTime() < RIDER_LIVE_LOCATION_FRESH_MS &&
+    ride?.riderLiveLat != null &&
+    ride?.riderLiveLng != null;
+  const riderLivePoint = riderLiveFresh
+    ? { lat: Number(ride!.riderLiveLat), lng: Number(ride!.riderLiveLng) }
+    : null;
+
+  // Haversine distance in metres — used only to decide whether the rider's
+  // live point is meaningfully different from the address they booked with.
+  const metersBetween = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
+    const R = 6371000;
+    const toRad = (d: number) => (d * Math.PI) / 180;
+    const dLat = toRad(b.lat - a.lat);
+    const dLng = toRad(b.lng - a.lng);
+    const s =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+  };
+  const pickupPoint = ride ? { lat: Number(ride.pickupLat), lng: Number(ride.pickupLng) } : null;
+  const riderLiveDriftMeters =
+    riderLivePoint && pickupPoint ? metersBetween(riderLivePoint, pickupPoint) : 0;
+  const showLiveLocationBanner =
+    !!riderLivePoint &&
+    (rideStatus === "accepted" || rideStatus === "arriving") &&
+    riderLiveDriftMeters > 100;
+
   const handleNavigate = () => {
     if (!ride) return;
-    const isEnRoute = ride.status === "started" || ride.status === "in_progress";
+    const isEnRoute = rideStatus === "started" || rideStatus === "in_progress";
+    // Heading to pickup: prefer the rider's own live location (sent directly
+    // by their phone) over the address they typed when booking — it removes
+    // the need to call or text them to ask exactly where they are.
     const destination = isEnRoute
       ? { lat: ride.dropoffLat, lng: ride.dropoffLng }
-      : { lat: ride.pickupLat, lng: ride.pickupLng };
+      : riderLivePoint || { lat: ride.pickupLat, lng: ride.pickupLng };
     const url = Platform.select({
       ios: `maps:?daddr=${destination.lat},${destination.lng}`,
       android: `google.navigation:q=${destination.lat},${destination.lng}`,
@@ -333,6 +409,25 @@ export default function DriverActiveRideScreen() {
     });
     Linking.openURL(url);
   };
+
+  // Turn-by-turn without a manual tap: the moment a ride is accepted, open
+  // the device's Maps app heading to the pickup; the moment the trip starts,
+  // re-open it heading to the drop-off. The in-app "Navigate" button still
+  // works for re-opening it later (e.g. if the driver dismissed it).
+  useEffect(() => {
+    if (!ride || !validRideId) return;
+    const phase =
+      rideStatus === "started" || rideStatus === "in_progress"
+        ? "dropoff"
+        : rideStatus === "accepted"
+        ? "pickup"
+        : null;
+    if (!phase) return;
+    const key = `${validRideId}:${phase}`;
+    if (autoNavigatedRef.current.has(key)) return;
+    autoNavigatedRef.current.add(key);
+    handleNavigate();
+  }, [rideStatus, validRideId, ride]);
 
   const handleStatusUpdate = () => {
     if (!statusInfo.nextStatus) return;
@@ -463,7 +558,13 @@ export default function DriverActiveRideScreen() {
         contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.lg }}
       >
         <View style={[styles.panelHandle, { backgroundColor: theme.border }]} />
-        <StatusProgressStrip status={ride?.status ?? "accepted"} />
+        <StatusProgressStrip status={rideStatus ?? "accepted"} />
+
+        {hasRideTerms(ride) ? (
+          <View style={{ paddingHorizontal: Spacing.lg }}>
+            <RideTermsCard terms={ride as any} />
+          </View>
+        ) : null}
 
         <View style={styles.statusHeader}>
           <View style={[styles.statusIndicator, { backgroundColor: Colors.travonyGreen }]} />
@@ -518,7 +619,7 @@ export default function DriverActiveRideScreen() {
           </View>
         ) : null}
 
-        {ride?.status === "arriving" ? (
+        {ride && rideStatus === "arriving" ? (
           <View style={[styles.otpBanner, { backgroundColor: Colors.travonyGreen + "12" }]}>
             <Ionicons name="shield-checkmark-outline" size={18} color={Colors.travonyGreen} />
             <View style={{ flex: 1 }}>
@@ -596,9 +697,17 @@ export default function DriverActiveRideScreen() {
         ) : null}
 
         <View style={styles.buttonSection}>
-          {validRideId ? <GoLiveInAppButton rideId={validRideId} rideStatus={ride?.status} /> : null}
-          {validRideId && ["accepted", "arriving", "started", "in_progress"].includes(ride?.status ?? "") ? (
+          {validRideId ? <GoLiveInAppButton rideId={validRideId} rideStatus={rideStatus} /> : null}
+          {validRideId && ["accepted", "arriving", "started", "in_progress"].includes(rideStatus ?? "") ? (
             <SafetyBookmarkButton rideId={validRideId} />
+          ) : null}
+          {showLiveLocationBanner ? (
+            <View style={[styles.liveLocationBanner, { backgroundColor: theme.backgroundSecondary, borderColor: Colors.travonyGreen }]}>
+              <Ionicons name="locate" size={18} color={Colors.travonyGreen} />
+              <ThemedText style={[styles.liveLocationBannerText, { color: theme.textPrimary }]}>
+                Rider shared their exact live location — no need to call and ask where they are.
+              </ThemedText>
+            </View>
           ) : null}
           <Pressable
             style={[styles.navigateButton, { backgroundColor: Colors.travonyGreen }]}
@@ -606,7 +715,7 @@ export default function DriverActiveRideScreen() {
           >
             <Ionicons name="navigate" size={22} color={Colors.light.textOnPrimary} />
             <ThemedText style={styles.navigateButtonText}>
-              Navigate to {(ride?.status === "started" || ride?.status === "in_progress") ? "Drop-off" : "Pickup"}
+              Navigate to {(rideStatus === "started" || rideStatus === "in_progress") ? "Drop-off" : riderLivePoint ? "Rider's Live Spot" : "Pickup"}
             </ThemedText>
           </Pressable>
 
@@ -622,7 +731,7 @@ export default function DriverActiveRideScreen() {
             </Pressable>
           ) : null}
 
-          {ride?.status !== "started" && ride?.status !== "in_progress" && ride?.status !== "completed" ? (
+          {rideStatus !== "started" && rideStatus !== "in_progress" && rideStatus !== "completed" ? (
             <Pressable
               style={[styles.cancelButton, { borderColor: theme.error }]}
               onPress={handleCancelRide}
@@ -862,6 +971,18 @@ const styles = StyleSheet.create({
   buttonSection: {
     gap: Spacing.sm,
     marginTop: Spacing.md,
+  },
+  liveLocationBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.sm,
+    padding: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+  },
+  liveLocationBannerText: {
+    ...Typography.small,
+    flex: 1,
   },
   navigateButton: {
     height: 60,

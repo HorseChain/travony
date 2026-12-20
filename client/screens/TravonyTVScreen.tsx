@@ -2,7 +2,7 @@
  * TravonyTVScreen — full-screen WebView showing Travony TV.
  *
  * One channel, the city's best live rides, auto-directed by AI. The page is
- * served by the server at /tv; the URL is derived from the same base the app
+ * served by the server at /live; the URL is derived from the same base the app
  * uses for every API request (getApiUrl) so it always points at the right
  * environment — never a hardcoded domain.
  *
@@ -41,7 +41,7 @@ export default function TravonyTVScreen() {
   );
 
   // Derive the TV page URL from the app's shared API base (never hardcoded).
-  const tvUrl = useMemo(() => new URL("/tv", getApiUrl()).href, []);
+  const tvUrl = useMemo(() => new URL("/live", getApiUrl()).href, []);
 
   useEffect(() => {
     if (Platform.OS === "web") return;

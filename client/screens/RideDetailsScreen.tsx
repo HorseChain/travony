@@ -1,3 +1,4 @@
+import { SignedReceiptCard } from "@/components/SignedReceiptCard";
 import React from "react";
 import { View, StyleSheet, ScrollView, Pressable, Alert, Linking, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -225,6 +226,8 @@ export default function RideDetailsScreen() {
           </ThemedText>
         </View>
       </Card>
+
+      {ride.status === "completed" && <SignedReceiptCard rideId={ride.id} />}
 
       {ride.status === "completed" && ride.blockchainHash && (
         <Card style={styles.detailsCard}>

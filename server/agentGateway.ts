@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from "express";
+import { publicTrackUrl } from "./trackLinks";
 import { createHash, createHmac, createPrivateKey, createPublicKey, randomBytes, randomUUID, sign as edSign } from "crypto";
 import { db } from "./db";
-import { agentBookings, agentWebhooks, agentWebhookDeliveries, apiKeys, rides } from "@shared/schema";
+import { agentArrivalMoments, scheduledArrivals, agentBookings, agentWebhooks, agentWebhookDeliveries, apiKeys, rides, ridePosts, drivers, cities } from "@shared/schema";
 import { eq, and, desc, gte, lte, sql, inArray } from "drizzle-orm";
 import { requirePartner, getPlanTier } from "./partnerApi";
 import {
@@ -16,6 +17,8 @@ import {
 import { cancelRideAsRider, RIDER_CANCELLABLE_STATUSES } from "./rideLifecycle";
 import { detectRegionFromCoordinates, getRegionByCode } from "./regionService";
 import { storage } from "./storage";
+import { getAgoraViewerCount } from "./agoraStreaming";
+import { latestStreamFrameTime, getLatestStreamFrame } from "./streamHighlights";
 
 /**
  * Agent Gateway — Travony as a tool for external AIs.
@@ -113,8 +116,15 @@ function signReceipt(payload: Record<string, any>): { payload: any; canonical: s
   };
 }
 
+/** Sign a canonical-JSON string with the platform's published Ed25519 key. */
+export function signCanonicalString(canonical: string): string {
+  return edSign(null, Buffer.from(canonical, "utf8"), RECEIPT_KEYS.privateKey).toString("base64");
+}
+export const PLATFORM_PUBLIC_KEY_PEM = RECEIPT_KEYS.publicKeyPem;
+export { canonicalJson };
+
 /** Coarse place summary — first address segment only, no exact coordinates. */
-function coarsePlace(address: string | null | undefined): string {
+export function coarsePlace(address: string | null | undefined): string {
   return String(address || "").split(",")[0].trim() || "Unknown";
 }
 
@@ -203,14 +213,20 @@ function buildBookingResponse(ride: any, extras: {
     serviceTypeId: extras.serviceTypeId ?? ride.rideType ?? undefined,
     serviceTypeLabel: extras.serviceTypeLabel ?? undefined,
     pickupOtp: ride.pickupOtp ?? ride.otp ?? undefined,
-    trackingUrl: ride.shareToken ? `${baseUrl()}/track/${ride.shareToken}` : null,
+    trackingUrl: publicTrackUrl(ride.shareToken),
     driver: extras.driver ?? null,
     agentId: extras.agentId,
     idempotencyKey: extras.idempotencyKey,
   };
 }
 
-async function coreBookRide(key: KeyCtx, agentId: string, args: any) {
+/** How a booking differs from a plain point-to-point ride (e.g. a fixed-fare corridor seat). */
+interface BookVariant {
+  prepare(): Promise<{ quote: any; choice: FareEstimate }>;
+  create(riderId: string, presetRideId: string, prep: { quote: any; choice: FareEstimate }): Promise<any>;
+}
+
+async function coreBookRide(key: KeyCtx, agentId: string, args: any, variant?: BookVariant) {
   const idempotencyKey = String(args?.idempotencyKey || "").trim();
   if (!idempotencyKey || idempotencyKey.length > 128) {
     throw new ToolError("IDEMPOTENCY_KEY_REQUIRED", "Provide idempotencyKey (<=128 chars, unique per booking attempt). Retries with the same key return the same booking.", 400);
@@ -219,8 +235,8 @@ async function coreBookRide(key: KeyCtx, agentId: string, args: any) {
   if (riderPhone.replace(/[^0-9]/g, "").length < 8) {
     throw new ToolError("RIDER_PHONE_REQUIRED", "riderPhone (E.164, e.g. +9715...) is required — it identifies the rider the agent is booking for.", 400);
   }
-  const pickup = parsePoint(args?.pickup, "pickup");
-  const dropoff = parsePoint(args?.dropoff, "dropoff");
+  const pickup = variant ? ({ lat: 0, lng: 0 } as any) : parsePoint(args?.pickup, "pickup");
+  const dropoff = variant ? ({ lat: 0, lng: 0 } as any) : parsePoint(args?.dropoff, "dropoff");
   const serviceTypeId = typeof args?.serviceTypeId === "string" ? args.serviceTypeId : undefined;
 
   const rider = await ensureUserByPhone(riderPhone, typeof args?.riderName === "string" ? args.riderName.slice(0, 80) : undefined, "agent");
@@ -268,12 +284,17 @@ async function coreBookRide(key: KeyCtx, agentId: string, args: any) {
     }
 
     // Server-authoritative quote — the agent never supplies money fields.
-    const quote = await getQuote(pickup, dropoff);
-    if (!quote.estimates.length) {
-      throw new ToolError("NO_SERVICE", "No service types available for this route.", 422);
+    let quote: any;
+    let choice: FareEstimate;
+    if (variant) {
+      ({ quote, choice } = await variant.prepare());
+    } else {
+      quote = await getQuote(pickup, dropoff);
+      if (!quote.estimates.length) {
+        throw new ToolError("NO_SERVICE", "No service types available for this route.", 422);
+      }
+      choice = (serviceTypeId && quote.estimates.find((e: FareEstimate) => e.id === serviceTypeId)) || quote.estimates[0];
     }
-    const choice: FareEstimate =
-      (serviceTypeId && quote.estimates.find((e) => e.id === serviceTypeId)) || quote.estimates[0];
 
     // Per-key daily spend cap (approximate USD, enforcement only). Pending
     // intents count toward spend, so a reservation can never be raced past.
@@ -335,17 +356,19 @@ async function coreBookRide(key: KeyCtx, agentId: string, args: any) {
   // and per-rider advisory lock).
   let result;
   try {
-    result = await createBrainRide({
-      userId: rider.id,
-      pickup: { ...pickup, address: pickup.address || `Pinned location (${pickup.lat.toFixed(4)}, ${pickup.lng.toFixed(4)})` },
-      dropoff: { ...dropoff, address: dropoff.address || `Pinned location (${dropoff.lat.toFixed(4)}, ${dropoff.lng.toFixed(4)})` },
-      choice: phase1.choice,
-      quote: phase1.quote,
-      paymentMethod: "cash",
-      withShareToken: true,
-      channel: "agent",
-      presetRideId: phase1.presetRideId,
-    });
+    result = variant
+      ? await variant.create(rider.id, phase1.presetRideId, { quote: phase1.quote, choice: phase1.choice })
+      : await createBrainRide({
+          userId: rider.id,
+          pickup: { ...pickup, address: pickup.address || `Pinned location (${pickup.lat.toFixed(4)}, ${pickup.lng.toFixed(4)})` },
+          dropoff: { ...dropoff, address: dropoff.address || `Pinned location (${dropoff.lat.toFixed(4)}, ${dropoff.lng.toFixed(4)})` },
+          choice: phase1.choice,
+          quote: phase1.quote,
+          paymentMethod: "cash",
+          withShareToken: true,
+          channel: "agent",
+          presetRideId: phase1.presetRideId,
+        });
   } catch (err) {
     // Booking failed before any ride existed — release the spend reservation.
     try {
@@ -371,6 +394,7 @@ async function coreBookRide(key: KeyCtx, agentId: string, args: any) {
       ? { name: result.driverInfo.name, car: result.driverInfo.carDesc, plate: result.driverInfo.plate ?? null, etaMin: result.matchedEtaMin ?? null }
       : null,
   });
+  if (variant && (result as any).sponsorDiscountMinor) (response as any).sponsorDiscountMinor = (result as any).sponsorDiscountMinor;
   await db.update(agentBookings)
     .set({ status: "booked", responseJson: response }) // rideId already bound at intent time
     .where(eq(agentBookings.id, phase1.intentId));
@@ -433,7 +457,7 @@ async function coreRideStatus(key: KeyCtx, args: any) {
     dropoff: coarsePlace(ride.dropoffAddress),
     driver,
     pickupOtp: isPreTrip ? (ride as any).pickupOtp ?? (ride as any).otp ?? undefined : undefined,
-    trackingUrl: ride.shareToken ? `${baseUrl()}/track/${ride.shareToken}` : null,
+    trackingUrl: publicTrackUrl(ride.shareToken),
     agentId: booking.agentId,
     createdAt: ride.createdAt,
     completedAt: (ride as any).completedAt ?? null,
@@ -614,7 +638,7 @@ export async function notifyAgentRideUpdate(rideId: string, statusOverride?: str
       idempotencyKey: booking.idempotencyKey,
       fare: Number(ride.actualFare ?? ride.estimatedFare),
       currency: ride.currency,
-      trackingUrl: ride.shareToken ? `${baseUrl()}/track/${ride.shareToken}` : null,
+      trackingUrl: publicTrackUrl(ride.shareToken),
       occurredAt: new Date().toISOString(),
     };
     await db.insert(agentWebhookDeliveries).values(
@@ -747,6 +771,16 @@ agentGatewayRouter.post(`${base}/rides`, requirePartner("rides:write"), async (r
   } catch (err) { sendToolError(res, err); }
 });
 
+agentGatewayRouter.get(`${base}/live`, requirePartner("live:read"), async (req, res) => {
+  try { res.json(await coreLiveNow({ city: req.query.city })); }
+  catch (err) { sendToolError(res, err); }
+});
+
+agentGatewayRouter.get(`${base}/live/:streamId`, requirePartner("live:read"), async (req, res) => {
+  try { res.json(await coreLiveLook({ streamId: req.params.streamId })); }
+  catch (err) { sendToolError(res, err); }
+});
+
 agentGatewayRouter.get(`${base}/rides/:rideId`, requirePartner("rides:read"), async (req, res) => {
   try { res.json(await coreRideStatus(keyCtx(req), { rideId: req.params.rideId })); }
   catch (err) { sendToolError(res, err); }
@@ -828,6 +862,314 @@ const POINT_SCHEMA = {
   },
 };
 
+
+// ---------------------------------------------------------------------------
+// Live eyes — public live broadcasts as a tool for AI agents.
+//
+// Only streams that are already public (isLive, not ended) are visible, the
+// same set the website lists. Location is a city name only, never coordinates,
+// and driver identity is never returned. The "look" is the newest frame the
+// broadcaster's phone uploaded, and only if it is fresh.
+// ---------------------------------------------------------------------------
+
+const LIVE_FRAME_MAX_AGE_MS = 90_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function kmBetween(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+async function liveStreamSummaries(): Promise<Array<{
+  streamId: string; city: string | null; country: string | null; startedAt: string;
+  viewerCount: number; watchUrl: string; latestFrameAgeSec: number | null; canLook: boolean;
+}>> {
+  const posts = await db
+    .select({ id: ridePosts.id, userId: ridePosts.userId, cityName: ridePosts.cityName, createdAt: ridePosts.createdAt })
+    .from(ridePosts)
+    .where(and(eq(ridePosts.type, "stream"), eq(ridePosts.streamProvider, "agora"), eq(ridePosts.isLive, true), sql`${ridePosts.endedAt} IS NULL`))
+    .orderBy(desc(ridePosts.createdAt))
+    .limit(50);
+  if (posts.length === 0) return [];
+
+  const cityRows = await db.select().from(cities);
+  const hostRows = await db
+    .select({ userId: drivers.userId, lat: drivers.currentLat, lng: drivers.currentLng })
+    .from(drivers)
+    .where(inArray(drivers.userId, posts.map((p) => p.userId)));
+  const hostPos = new Map(hostRows.map((h) => [h.userId, h]));
+
+  const out = [];
+  for (const p of posts) {
+    let city: { name: string; country: string } | null = null;
+    if (p.cityName) {
+      const c = cityRows.find((r) => r.name === p.cityName);
+      city = { name: p.cityName, country: String(c?.regionCode || "").split("-")[0] || "" };
+    } else {
+      const h = hostPos.get(p.userId);
+      const lat = h ? parseFloat(String(h.lat)) : NaN;
+      const lng = h ? parseFloat(String(h.lng)) : NaN;
+      if (!isNaN(lat) && !isNaN(lng)) {
+        let best = Infinity;
+        for (const c of cityRows) {
+          const d = kmBetween(lat, lng, parseFloat(String(c.centerLat)), parseFloat(String(c.centerLng)));
+          const radius = parseFloat(String(c.radiusKm)) || 30;
+          if (d <= radius && d < best) { best = d; city = { name: c.name, country: String(c.regionCode || "").split("-")[0] }; }
+        }
+      }
+    }
+    const frameAt = await latestStreamFrameTime(p.id);
+    const ageMs = frameAt ? Date.now() - frameAt : null;
+    out.push({
+      streamId: p.id,
+      city: city?.name ?? null,
+      country: city?.country || null,
+      startedAt: p.createdAt.toISOString(),
+      viewerCount: getAgoraViewerCount(p.id),
+      watchUrl: `${baseUrl()}/live/${p.id}`,
+      latestFrameAgeSec: ageMs === null ? null : Math.round(ageMs / 1000),
+      canLook: ageMs !== null && ageMs <= LIVE_FRAME_MAX_AGE_MS,
+    });
+  }
+  return out;
+}
+
+async function coreLiveNow(args: { city?: any }) {
+  const want = typeof args.city === "string" ? args.city.trim().toLowerCase().slice(0, 80) : "";
+  let streams = await liveStreamSummaries();
+  if (want) streams = streams.filter((s) => (s.city || "").toLowerCase() === want);
+  return {
+    count: streams.length,
+    streams,
+    note: streams.length === 0
+      ? "Nobody is broadcasting live" + (want ? ` in ${args.city}` : "") + " right now. Drivers go live while they drive, so check again later."
+      : "Call live_look with a streamId whose canLook is true to see its latest frame.",
+  };
+}
+
+async function coreLiveLook(args: { streamId?: any }) {
+  const id = typeof args.streamId === "string" ? args.streamId.trim() : "";
+  if (!UUID_RE.test(id)) throw new ToolError("INVALID_STREAM", "streamId must be a streamId from live_now.");
+  const live = (await liveStreamSummaries()).find((s) => s.streamId === id);
+  if (!live) throw new ToolError("STREAM_NOT_LIVE", "That stream is not live any more. Call live_now for current streams.", 404);
+  const frame = await getLatestStreamFrame(id);
+  if (!frame || Date.now() - frame.capturedAt > LIVE_FRAME_MAX_AGE_MS) {
+    throw new ToolError("NO_RECENT_FRAME", "This broadcast has no fresh frame right now. Try again in a few seconds or use watchUrl.", 404, { watchUrl: live.watchUrl });
+  }
+  return {
+    streamId: id,
+    city: live.city,
+    country: live.country,
+    capturedAt: new Date(frame.capturedAt).toISOString(),
+    frameAgeSec: Math.round((Date.now() - frame.capturedAt) / 1000),
+    viewerCount: live.viewerCount,
+    watchUrl: live.watchUrl,
+    note: "A still frame from a public live broadcast by a driver. Describe the scene; do not try to identify people.",
+    image: { mimeType: "image/jpeg", base64: frame.buf.toString("base64") },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 3 tools: signed quote, arrival moments, corridor seats, live
+// tracking, PQC receipt verification. All share the same booking, spend-cap and
+// ledger services as the original tools. Money fields are never accepted.
+// ---------------------------------------------------------------------------
+
+const QUOTE_TTL_MS = 10 * 60_000;
+const MAX_ACTIVE_ARRIVAL_MOMENTS = 20;
+
+function round4(n: number): number { return Math.round(n * 1e4) / 1e4; }
+
+async function coreQuoteVerified(args: { pickup: any; dropoff: any }) {
+  const q = await coreGetQuote(args);
+  const pickup = parsePoint(args.pickup, "pickup");
+  const dropoff = parsePoint(args.dropoff, "dropoff");
+  const issuedAt = new Date();
+  const signed = signReceipt({
+    type: "travony.quote",
+    version: 1,
+    quoteId: randomUUID(),
+    regionCode: q.regionCode,
+    currency: q.currency,
+    distanceKm: q.distanceKm,
+    durationMin: q.durationMin,
+    options: q.options,
+    pickup: { lat: round4(pickup.lat), lng: round4(pickup.lng) },
+    dropoff: { lat: round4(dropoff.lat), lng: round4(dropoff.lng) },
+    issuedAt: issuedAt.toISOString(),
+    expiresAt: new Date(issuedAt.getTime() + QUOTE_TTL_MS).toISOString(),
+  });
+  return {
+    ...q,
+    signedQuote: signed,
+    note: "signedQuote is Ed25519-signed proof of what the pricing engine quoted (verify with the key at /api/partner/v1/agent/public-key). It is a record, not a price lock: book_ride re-derives the fare on the server at booking time.",
+  };
+}
+
+async function coreScheduleArrival(key: KeyCtx, agentId: string, args: any) {
+  const { serverFeatureEnabled } = await import("./featureFlags");
+  if (!serverFeatureEnabled("onTimeArrivals")) {
+    throw new ToolError("FEATURE_OFF", "On-time arrivals are switched off on this server, so no driver would be dispatched. Nothing was scheduled.", 503);
+  }
+  const idempotencyKey = String(args?.idempotencyKey || "").trim();
+  if (!idempotencyKey || idempotencyKey.length > 128) {
+    throw new ToolError("IDEMPOTENCY_KEY_REQUIRED", "Provide idempotencyKey (<=128 chars). Retries with the same key return the same scheduled arrival.", 400);
+  }
+  const riderPhone = String(args?.riderPhone || "").replace(/[^0-9+]/g, "");
+  if (riderPhone.replace(/[^0-9]/g, "").length < 8) throw new ToolError("RIDER_PHONE_REQUIRED", "riderPhone (E.164) is required.", 400);
+  const pickup = parsePoint(args?.pickup, "pickup");
+  const dest = parsePoint(args?.destination, "destination");
+  const arriveAt = new Date(String(args?.arriveAtUtc || ""));
+  if (isNaN(arriveAt.getTime())) throw new ToolError("INVALID_TIME", "arriveAtUtc must be an ISO-8601 time such as 2026-12-21T08:30:00Z.");
+  if (arriveAt.getTime() < Date.now() + 20 * 60_000) throw new ToolError("TOO_SOON", "The arrival time must be at least 20 minutes from now.");
+  if (arriveAt.getTime() > Date.now() + 7 * 24 * 3600_000) throw new ToolError("TOO_FAR", "The arrival time must be within the next 7 days.");
+  const categories = ["mall", "university", "airport", "hotel", "other"];
+  const category = categories.includes(args?.category) ? args.category : "other";
+  const label = (typeof args?.label === "string" && args.label.trim() ? args.label.trim() : "Arrival booked by an agent").slice(0, 80);
+
+  const [existingFirst] = await db.select().from(agentArrivalMoments)
+    .where(and(eq(agentArrivalMoments.keyId, key.keyId), eq(agentArrivalMoments.idempotencyKey, idempotencyKey))).limit(1);
+  const describe = (m: any, replayed: boolean) => ({
+    momentId: m.id, arrivalId: m.arrivalId, arriveAtUtc: arriveAt.toISOString(), replayed,
+    note: "A driver is dispatched a few minutes before the pickup time. The fare is computed on the server at dispatch. Use track_live_ride with the rideId once it exists (list it from the rider's tracking SMS).",
+  });
+  if (existingFirst) {
+    const [sa] = await db.select().from(scheduledArrivals).where(eq(scheduledArrivals.id, existingFirst.arrivalId)).limit(1);
+    return { ...describe(existingFirst, true), arriveAtUtc: sa?.arriveAtUtc?.toISOString() ?? arriveAt.toISOString(), rideId: sa?.lastRideId ?? null };
+  }
+
+  const quote = await getQuote(pickup, dest);
+  if (!quote.estimates.length) throw new ToolError("NO_SERVICE", "No service available for this route.", 422);
+  const estUsd = toUsdApprox(quote.estimates[0].fare, quote.currency);
+  const rider = await ensureUserByPhone(riderPhone, typeof args?.riderName === "string" ? args.riderName.slice(0, 80) : undefined, "agent");
+
+  const created = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`agw-book:${key.keyId}`}))`);
+    const [again] = await tx.select().from(agentArrivalMoments)
+      .where(and(eq(agentArrivalMoments.keyId, key.keyId), eq(agentArrivalMoments.idempotencyKey, idempotencyKey))).limit(1);
+    if (again) return { moment: again, replayed: true };
+
+    const activeRows = await tx.execute(sql`
+      SELECT COUNT(*)::int AS n, COALESCE(SUM(m.est_spend_usd), 0) AS est
+      FROM agent_arrival_moments m JOIN scheduled_arrivals s ON s.id = m.arrival_id
+      WHERE m.key_id = ${key.keyId} AND s.status = 'active'`);
+    const n = Number((activeRows.rows[0] as any)?.n ?? 0);
+    const pendingEst = Number((activeRows.rows[0] as any)?.est ?? 0);
+    if (n >= MAX_ACTIVE_ARRIVAL_MOMENTS) {
+      throw new ToolError("TOO_MANY_SCHEDULED", `This key already has ${MAX_ACTIVE_ARRIVAL_MOMENTS} scheduled arrivals waiting. Wait for some to dispatch.`, 429);
+    }
+    const [keyRow] = await tx.select().from(apiKeys).where(eq(apiKeys.id, key.keyId)).limit(1);
+    const cap = dailySpendCapUsd(key, keyRow?.agentDailySpendCapUsd);
+    const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+    const [spentRow] = await tx.select({ total: sql<string>`COALESCE(SUM(${agentBookings.spendUsd}), 0)` })
+      .from(agentBookings).where(and(eq(agentBookings.keyId, key.keyId), gte(agentBookings.createdAt, dayStart)));
+    const spent = Number(spentRow?.total ?? 0);
+    if (spent + pendingEst + estUsd > cap) {
+      throw new ToolError("SPEND_CAP_EXCEEDED", `Scheduling this (~$${estUsd.toFixed(2)}) would exceed the key's daily agent spend cap of $${cap.toFixed(2)} once already-scheduled arrivals are counted.`, 429, { capUsd: cap });
+    }
+    const [arrival] = await tx.insert(scheduledArrivals).values({
+      userId: rider.id, label, category,
+      destAddress: dest.address || `Pinned location (${dest.lat.toFixed(4)}, ${dest.lng.toFixed(4)})`,
+      destLat: String(dest.lat), destLng: String(dest.lng),
+      pickupAddress: pickup.address || `Pinned location (${pickup.lat.toFixed(4)}, ${pickup.lng.toFixed(4)})`,
+      pickupLat: String(pickup.lat), pickupLng: String(pickup.lng),
+      mode: "once", arriveAtUtc: arriveAt,
+      bufferMinutes: 10, status: "active",
+    } as any).returning({ id: scheduledArrivals.id });
+    const [moment] = await tx.insert(agentArrivalMoments).values({
+      keyId: key.keyId, ownerId: key.ownerId, agentId, idempotencyKey,
+      arrivalId: arrival.id, riderUserId: rider.id, estSpendUsd: estUsd.toFixed(2),
+    }).returning();
+    return { moment, replayed: false };
+  });
+  return describe(created.moment, created.replayed);
+}
+
+/**
+ * Called by the arrivals engine right after it creates a ride for a scheduled
+ * arrival that an agent booked, so the partner is credited at settlement exactly
+ * like any other agent booking. Idempotent.
+ */
+export async function attributeScheduledRideToPartner(arrivalId: string, rideId: string): Promise<void> {
+  const [m] = await db.select().from(agentArrivalMoments).where(eq(agentArrivalMoments.arrivalId, arrivalId)).limit(1);
+  if (!m) return;
+  const [ride] = await db.select().from(rides).where(eq(rides.id, rideId)).limit(1);
+  if (!ride) return;
+  const fare = Number(ride.estimatedFare);
+  await db.insert(agentBookings).values({
+    keyId: m.keyId, ownerId: m.ownerId, agentId: m.agentId,
+    idempotencyKey: `arrival:${m.id}:${m.idempotencyKey}`.slice(0, 128),
+    status: "booked", rideId, riderUserId: m.riderUserId,
+    fare: fare.toFixed(2), currency: String(ride.currency || "AED"), spendUsd: toUsdApprox(fare, String(ride.currency || "AED")).toFixed(2),
+    responseJson: { rideId, status: ride.status, scheduledArrivalId: arrivalId, trackingUrl: publicTrackUrl(ride.shareToken) },
+  }).onConflictDoNothing();
+}
+
+async function coreBookCorridorSeat(key: KeyCtx, agentId: string, args: any) {
+  const corridorId = String(args?.corridorId || "").trim();
+  const direction = args?.direction === "ba" ? "ba" : args?.direction === "ab" ? "ab" : null;
+  if (!UUID_RE.test(corridorId)) throw new ToolError("INVALID_CORRIDOR", "corridorId must be an id from GET /api/corridors.");
+  if (!direction) throw new ToolError("INVALID_DIRECTION", "direction must be 'ab' or 'ba'.");
+  const { corridors } = await import("@shared/schema");
+  const { isCorridorBookable, bookCorridorRide, CorridorBookingError } = await import("./corridors");
+  const { toMinor } = await import("./settlement");
+  const variant: BookVariant = {
+    async prepare() {
+      const [c] = await db.select().from(corridors).where(eq(corridors.id, corridorId)).limit(1);
+      if (!c) throw new ToolError("CORRIDOR_NOT_FOUND", "Corridor not found.", 404);
+      const ok = isCorridorBookable(c);
+      if (!ok.ok) throw new ToolError("CORRIDOR_UNAVAILABLE", ok.reason || "Corridor unavailable.", 409);
+      const fare = toMinor(c.fixedFare) / 100;
+      return {
+        quote: { regionCode: c.regionCode, currency: c.currency, distanceKm: 0, durationMin: 0, feePercent: 10, estimates: [] },
+        choice: { id: "st-economy", type: "economy", label: c.name, fare } as FareEstimate,
+      };
+    },
+    async create(riderId, presetRideId) {
+      try {
+        return await bookCorridorRide({ userId: riderId, corridorId, direction, channel: "agent", presetRideId });
+      } catch (e: any) {
+        if (e instanceof CorridorBookingError) throw new ToolError("CORRIDOR_UNAVAILABLE", e.message, e.status);
+        throw e;
+      }
+    },
+  };
+  return coreBookRide(key, agentId, { ...args, idempotencyKey: args?.idempotencyKey }, variant);
+}
+
+async function coreTrackLive(key: KeyCtx, args: any) {
+  const status = await coreRideStatus(key, args);
+  const [ride] = await db.select().from(rides).where(eq(rides.id, status.rideId)).limit(1);
+  const d = status.driver;
+  let progress: any = null;
+  if (ride && d && d.lat != null && d.lng != null) {
+    const toPickupKm = kmBetween(d.lat, d.lng, Number(ride.pickupLat), Number(ride.pickupLng));
+    const toDropoffKm = kmBetween(d.lat, d.lng, Number(ride.dropoffLat), Number(ride.dropoffLng));
+    const heading = ["pending", "accepted", "arriving"].includes(ride.status) ? "pickup" : "dropoff";
+    const km = heading === "pickup" ? toPickupKm : toDropoffKm;
+    progress = { heading, distanceKm: Number(km.toFixed(2)), etaMin: Math.max(1, Math.round((km / 25) * 60)), driverPosition: { lat: round4(d.lat), lng: round4(d.lng) } };
+  }
+  return { ...status, live: progress, liveNote: progress ? "etaMin is a straight-line estimate at ~25 km/h." : "No driver position yet." };
+}
+
+async function coreVerifyPqc(key: KeyCtx, args: any) {
+  const { verifyReceipt } = await import("./pqcLedger");
+  const { ledgerEntries } = await import("@shared/schema");
+  let input = { payload: args?.payload, signature: args?.signature, signing_key_id: args?.signing_key_id, hash: args?.hash };
+  if (typeof args?.rideId === "string" && args.rideId) {
+    await requireOwnedBooking(key, args.rideId);
+    const [e] = await db.select().from(ledgerEntries).where(eq(ledgerEntries.rideId, args.rideId)).limit(1);
+    if (!e) throw new ToolError("NOT_SETTLED_YET", "This ride has no ledger entry yet. Entries are written when a completed ride is settled.", 404);
+    input = { payload: e.payload, signature: e.signature, signing_key_id: e.signingKeyId, hash: e.hash };
+  } else if (!args?.payload) {
+    throw new ToolError("INVALID_INPUT", "Pass rideId (a ride booked with this key) or a full receipt: payload, signature, signing_key_id.");
+  }
+  return verifyReceipt(input);
+}
+
 export const AGENT_TOOLS = [
   {
     name: "list_service_types",
@@ -870,6 +1212,80 @@ export const AGENT_TOOLS = [
     scope: "rides:write",
     inputSchema: { type: "object", required: ["rideId"], properties: { rideId: { type: "string" } } },
   },
+  {
+    name: "live_now",
+    description: "List public Travony broadcasts that are live right now, optionally for one city. Each has a city, start time, viewer count, a watchUrl a human can open, and canLook (a fresh frame is available). Real drivers streaming real streets; the list is empty when nobody is live.",
+    scope: "live:read",
+    inputSchema: { type: "object", properties: { city: { type: "string", description: "Optional city name, e.g. Dubai." } } },
+  },
+  {
+    name: "live_look",
+    description: "Get the latest still frame (an image) from one live broadcast, so you can see what a place looks like right now. Use a streamId from live_now with canLook true. Frames are from public broadcasts; describe the scene and do not try to identify people.",
+    scope: "live:read",
+    inputSchema: { type: "object", required: ["streamId"], properties: { streamId: { type: "string" } } },
+  },
+  {
+    name: "quote_verified_ride",
+    description: "Like get_quote, plus an Ed25519-signed copy of what the pricing engine quoted (valid 10 minutes). The signature proves the numbers came from Travony; booking re-derives the fare on the server, so it is a record, not a price lock.",
+    scope: "pricing:read",
+    inputSchema: { type: "object", required: ["pickup", "dropoff"], properties: { pickup: POINT_SCHEMA, dropoff: POINT_SCHEMA } },
+  },
+  {
+    name: "schedule_arrival_moment",
+    description: "Schedule a ride so the rider ARRIVES at a destination by a given time (airport, class, meeting). A driver is dispatched ahead of time automatically. IDEMPOTENT via idempotencyKey. Fare is server-computed at dispatch; counts toward the key's daily spend cap. Arrival must be 20 minutes to 7 days away.",
+    scope: "arrivals:write",
+    inputSchema: {
+      type: "object",
+      required: ["pickup", "destination", "arriveAtUtc", "riderPhone", "idempotencyKey"],
+      properties: {
+        pickup: POINT_SCHEMA,
+        destination: POINT_SCHEMA,
+        arriveAtUtc: { type: "string", description: "ISO-8601 arrival deadline, e.g. 2026-12-21T08:30:00Z" },
+        riderPhone: { type: "string", description: "Rider's phone in E.164." },
+        riderName: { type: "string" },
+        label: { type: "string" },
+        category: { type: "string", enum: ["mall", "university", "airport", "hotel", "other"] },
+        idempotencyKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "book_corridor_seat",
+    description: "Book a seat on a fixed-fare corridor (e.g. airport to city). The fare is locked by the corridor, riders who share get a rebate automatically, and any funded sponsor voucher applies. IDEMPOTENT via idempotencyKey; counts toward the daily spend cap.",
+    scope: "corridors:book",
+    inputSchema: {
+      type: "object",
+      required: ["corridorId", "direction", "riderPhone", "idempotencyKey"],
+      properties: {
+        corridorId: { type: "string", description: "An id from GET /api/corridors." },
+        direction: { type: "string", enum: ["ab", "ba"], description: "ab = endpoint A to B, ba = B to A." },
+        riderPhone: { type: "string" },
+        riderName: { type: "string" },
+        idempotencyKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "track_live_ride",
+    description: "Live status of a ride booked with this key: status, driver position, distance and a straight-line ETA to the next stop, and a public tracking link.",
+    scope: "rides:read",
+    inputSchema: { type: "object", required: ["rideId"], properties: { rideId: { type: "string" } } },
+  },
+  {
+    name: "verify_pqc_receipt",
+    description: "Check a Travony post-quantum ledger receipt: hash, ML-DSA-65 signature, signing key and chain position. Pass rideId for a ride booked with this key, or a full receipt (payload, signature, signing_key_id).",
+    scope: "receipts:verify",
+    inputSchema: {
+      type: "object",
+      properties: {
+        rideId: { type: "string" },
+        payload: { type: "object" },
+        signature: { type: "string" },
+        signing_key_id: { type: "string" },
+        hash: { type: "string" },
+      },
+    },
+  },
 ] as const;
 
 export async function callAgentTool(key: KeyCtx, agentId: string, name: string, args: any): Promise<any> {
@@ -879,6 +1295,13 @@ export async function callAgentTool(key: KeyCtx, agentId: string, name: string, 
     case "book_ride": return coreBookRide(key, agentId, args || {});
     case "get_ride_status": return coreRideStatus(key, args || {});
     case "cancel_ride": return coreCancelRide(key, args || {});
+    case "live_now": return coreLiveNow(args || {});
+    case "live_look": return coreLiveLook(args || {});
+    case "quote_verified_ride": return coreQuoteVerified(args || {});
+    case "schedule_arrival_moment": return coreScheduleArrival(key, agentId, args || {});
+    case "book_corridor_seat": return coreBookCorridorSeat(key, agentId, args || {});
+    case "track_live_ride": return coreTrackLive(key, args || {});
+    case "verify_pqc_receipt": return coreVerifyPqc(key, args || {});
     default: throw new ToolError("UNKNOWN_TOOL", `Unknown tool '${name}'.`, 404);
   }
 }
@@ -905,8 +1328,9 @@ function buildAgentOpenApi() {
       title: "Travony Agent Gateway",
       version: "1.0.0",
       description:
-        "Book Travony rides from any AI agent. Auth: X-API-Key header (get one at /developer, scopes pricing:read + rides:read + rides:write). Idempotent booking via Idempotency-Key. Identify your agent with X-Agent-Id. All fares are server-computed — never send money fields. MCP endpoint: POST " + server + "/mcp (same key, same five tools).",
+        "Book Travony rides from any AI agent. Auth: X-API-Key header (get one at /developer, scopes pricing:read + rides:read + rides:write). Idempotent booking via Idempotency-Key. Identify your agent with X-Agent-Id. All fares are server-computed — never send money fields. MCP endpoint: POST " + server + "/api/mcp (also /mcp). Five more tools are MCP-only: quote_verified_ride (pricing:read), schedule_arrival_moment (arrivals:write), book_corridor_seat (corridors:book), track_live_ride (rides:read), verify_pqc_receipt (receipts:verify). Agents and partners can never set money fields. Earn 5% of completed-ride fares, sign up at /partners.",
     },
+    "x-mcp-tools": AGENT_TOOLS.map((t) => ({ name: t.name, description: t.description, scope: toolScope(t.name), inputSchema: t.inputSchema })),
     servers: [{ url: server }],
     components: {
       securitySchemes: { ApiKeyAuth: { type: "apiKey", in: "header", name: "X-API-Key" } },
@@ -972,6 +1396,24 @@ function buildAgentOpenApi() {
           summary: "Ed25519-signed receipt for a completed ride",
           parameters: [{ name: "rideId", in: "path", required: true, schema: { type: "string" } }],
           responses: { "200": { description: "payload + signature + publicKey (verify against /public-key)" }, "409": err("Ride not completed yet") },
+        },
+      },
+      [`${base}/live`]: {
+        get: {
+          operationId: "live_now",
+          summary: "Public broadcasts that are live right now",
+          description: "Scope live:read. Optional ?city=Dubai. Returns streamId, city, viewerCount, watchUrl and canLook for each live broadcast. Empty when nobody is live.",
+          parameters: [{ name: "city", in: "query", required: false, schema: { type: "string" } }],
+          responses: { "200": { description: "Live streams" }, "403": err("Missing live:read scope") },
+        },
+      },
+      [`${base}/live/{streamId}`]: {
+        get: {
+          operationId: "live_look",
+          summary: "Latest still frame from one live broadcast",
+          description: "Scope live:read. Returns image.base64 (JPEG), capture time and a watchUrl. 404 when the stream ended or has no fresh frame.",
+          parameters: [{ name: "streamId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Frame metadata and base64 JPEG" }, "404": err("Not live or no fresh frame") },
         },
       },
       [`${base}/webhooks`]: {

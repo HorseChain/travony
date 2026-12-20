@@ -17,11 +17,13 @@ import {
   users,
   drivers,
   rides,
+  ridePosts,
   autopilotActions,
   autopilotPlayStats,
   driverLeads,
 } from "@shared/schema";
-import { notifyUser } from "./notificationService";
+import { notifyUser, getPrefs, REGION_TZ_OFFSET_MIN } from "./notificationService";
+import { isReviewLogin } from "./reviewAccount";
 import { getGoHereNext } from "./openClawService";
 import { queueEmail } from "./email";
 import { sendSmsMessage, sendWhatsAppMessage } from "./twilioService";
@@ -33,6 +35,8 @@ const ACTIVE_RIDE_STATUSES = ["pending", "accepted", "arriving", "started", "in_
 const PLAYS = {
   idle_driver_position: { cooldownH: 4, cap: 8, resolveH: 3 },
   driver_onboarding_nudge: { cooldownH: 72, cap: 10, resolveH: 72, maxNudges: 3 },
+  // Approved drivers who have gone quiet: up to 3 nudges ever, 3 days apart.
+  driver_go_live_nudge: { cooldownH: 72, cap: 5, resolveH: 72, maxNudges: 3 },
   quiet_rider_reengage: { cooldownH: 24 * 30, cap: 5, resolveH: 24 * 7 },
   rider_pending_reassure: { cooldownH: 1, cap: 20, resolveH: 1 },
   daily_report: { cooldownH: 20, cap: 1, resolveH: 0 },
@@ -246,6 +250,98 @@ async function playDriverOnboardingNudge(): Promise<number> {
   return sent;
 }
 
+
+/**
+ * Approved drivers who have been offline 48h+ get up to 3 nudges (3 days apart)
+ * to go online and Go Live. Delivered through the notifyUser ladder (in-app,
+ * Telegram, SMS/email fallback) and only between 09:00 and 20:00 in the
+ * driver's local time. Test, deleted and app-store review accounts are skipped.
+ */
+async function playDriverGoLiveNudge(): Promise<number> {
+  // Sends real SMS/email to real drivers, so never from a dev/test database.
+  if (process.env.NODE_ENV !== "production") return 0;
+  const cfg = PLAYS.driver_go_live_nudge;
+  const mult = await throttleMultiplier("driver_go_live_nudge");
+  if (mult === Infinity) return 0;
+
+  const quiet = await db
+    .select({
+      driverId: drivers.id,
+      userId: drivers.userId,
+      name: users.name,
+      phone: users.phone,
+      regionCode: users.regionCode,
+    })
+    .from(drivers)
+    .innerJoin(users, eq(users.id, drivers.userId))
+    .where(
+      and(
+        eq(drivers.status, "approved"),
+        eq(drivers.isOnline, false),
+        isNull(users.deletedAt),
+        lt(drivers.createdAt, hoursAgo(24)),
+        dsql`(${drivers.lastOnlineAt} IS NULL OR ${drivers.lastOnlineAt} < ${hoursAgo(48)})`,
+        dsql`${users.phone} IS NOT NULL AND ${users.phone} <> ''`,
+        dsql`${users.name} NOT ILIKE '%test%' AND ${users.name} NOT ILIKE 'demo%'`,
+      ),
+    )
+    .limit(60);
+  if (quiet.length === 0) return 0;
+
+  const cooled = await recentTargets("driver_go_live_nudge", hoursAgo(cfg.cooldownH * mult));
+  const counts = await db
+    .select({
+      targetUserId: autopilotActions.targetUserId,
+      count: dsql<number>`count(*)::int`,
+    })
+    .from(autopilotActions)
+    .where(
+      and(
+        eq(autopilotActions.play, "driver_go_live_nudge"),
+        inArray(autopilotActions.targetUserId, quiet.map((q) => q.userId)),
+      ),
+    )
+    .groupBy(autopilotActions.targetUserId);
+  const nudgeCount = new Map(counts.map((c) => [c.targetUserId, c.count]));
+
+  let sent = 0;
+  for (const q of quiet) {
+    if (sent >= cfg.cap) break;
+    if (cooled.has(q.userId)) continue;
+    if ((nudgeCount.get(q.userId) ?? 0) >= cfg.maxNudges) continue;
+    if (isReviewLogin(q.phone ?? "")) continue;
+
+    const prefs = await getPrefs(q.userId);
+    const offset = prefs.timezoneOffsetMinutes ?? REGION_TZ_OFFSET_MIN[q.regionCode || "AE"] ?? 240;
+    const hour = new Date(Date.now() + offset * 60_000).getUTCHours();
+    if (hour < 9 || hour >= 20) continue;
+
+    const first = (q.name || "").trim().split(/\s+/)[0];
+    // "high" lets the ladder reach SMS/email; the daytime check above replaces quiet hours.
+    const res = await notifyUser({
+      userId: q.userId,
+      kind: "autopilot_go_live",
+      title: first ? `${first}, go live in T Driver` : "Go live in T Driver",
+      body: "Go online and tap Go Live: people can watch your journey at noderoad.net while you drive. Open T Driver to start.",
+      data: { play: "driver_go_live_nudge" },
+      urgency: "high",
+      dedupeKey: "go-live-nudge",
+      dedupeWindowHours: cfg.cooldownH,
+    });
+    if (!res.delivered) continue;
+
+    await recordAction({
+      play: "driver_go_live_nudge",
+      targetUserId: q.userId,
+      publicSummary: "Invited a quiet driver to go online and go live",
+      detail: { driverId: q.driverId },
+      notificationId: res.notificationId,
+    });
+    sent++;
+  }
+  return sent;
+}
+
 /** Riders whose last completed ride is 14-90 days old get one gentle hello a month. */
 async function playQuietRiderReengage(): Promise<number> {
   const cfg = PLAYS.quiet_rider_reengage;
@@ -373,7 +469,7 @@ async function playDriverCreatorRecruit(): Promise<number> {
     try {
       const greeting = lead.name ? `Hi ${lead.name.split(" ")[0]}` : "Hi there";
       const message =
-        `${greeting}! Travony is looking for drivers — earn on your schedule and go live while you drive. Join us: https://travony.app/driver-signup`;
+        `${greeting}! Travony is looking for drivers — earn on your schedule and go live while you drive. Join us: https://noderoad.net/drive`;
 
       // Try WhatsApp first; fall back to SMS so the lead still gets contacted
       // even when the WhatsApp sandbox/sender is not approved yet.
@@ -536,6 +632,24 @@ async function resolveOutcomes(): Promise<void> {
           .from(drivers)
           .where(eq(drivers.userId, action.targetUserId));
         hit = !!d && (d.status !== "pending" || (d.updatedAt !== null && d.updatedAt > action.createdAt));
+      } else if (action.play === "driver_go_live_nudge" && action.targetUserId) {
+        const [d] = await db
+          .select({ lastOnlineAt: drivers.lastOnlineAt })
+          .from(drivers)
+          .where(eq(drivers.userId, action.targetUserId));
+        const [post] = await db
+          .select({ id: ridePosts.id })
+          .from(ridePosts)
+          .where(
+            and(
+              eq(ridePosts.userId, action.targetUserId),
+              eq(ridePosts.type, "stream"),
+              gte(ridePosts.createdAt, action.createdAt),
+              lt(ridePosts.createdAt, deadline),
+            ),
+          )
+          .limit(1);
+        hit = !!post || (!!d?.lastOnlineAt && d.lastOnlineAt > action.createdAt);
       } else if (action.play === "quiet_rider_reengage" && action.targetUserId) {
         const [r] = await db
           .select({ id: rides.id })
@@ -612,6 +726,7 @@ async function cycle(): Promise<void> {
     summary.rider_pending_reassure = await playRiderPendingReassure();
     summary.idle_driver_position = await playIdleDriverPosition();
     summary.driver_onboarding_nudge = await playDriverOnboardingNudge();
+    summary.driver_go_live_nudge = await playDriverGoLiveNudge();
     summary.quiet_rider_reengage = await playQuietRiderReengage();
     summary.daily_report = await playDailyReport();
     summary.driver_creator_recruit = await playDriverCreatorRecruit();

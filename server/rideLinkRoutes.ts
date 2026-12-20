@@ -32,6 +32,7 @@ import { eq, and, inArray, desc } from "drizzle-orm";
 import { storage } from "./storage";
 import * as brain from "./bookingBrain";
 import { randomUUID } from "crypto";
+import { publicTrackUrl } from "./trackLinks";
 
 export const rideLinkRouter = Router();
 
@@ -148,9 +149,18 @@ rideLinkRouter.post("/api/ridelink/quote", async (req, res) => {
 
 rideLinkRouter.post("/api/ridelink/book", requireLinkAuth, async (req: any, res) => {
   try {
-    const pickup = parsePoint(req.body?.pickup);
+    let pickup = parsePoint(req.body?.pickup);
     const dropoff = parsePoint(req.body?.dropoff);
     if (!pickup || !dropoff) return res.status(400).json({ message: "pickup and dropoff required" });
+
+    // Hub bookings always pick up at the hub — the position comes from the hub row, never the client.
+    let hubRow: any = null;
+    if (typeof req.body?.hubSlug === "string" && req.body.hubSlug) {
+      const { findActiveHub } = await import("./partnerHubs");
+      hubRow = await findActiveHub(req.body.hubSlug);
+      if (!hubRow) return res.status(404).json({ message: "This hub link isn't active" });
+      pickup = { lat: Number(hubRow.lat), lng: Number(hubRow.lng), address: hubRow.address };
+    }
 
     const vehicleType = typeof req.body?.vehicleType === "string" ? req.body.vehicleType : "";
     const recipientPhoneRaw = typeof req.body?.recipientPhone === "string" ? req.body.recipientPhone.trim() : "";
@@ -202,12 +212,20 @@ rideLinkRouter.post("/api/ridelink/book", requireLinkAuth, async (req: any, res)
 
     const { ride, matchedEtaMin, driverInfo } = result;
 
+    let sponsorDiscountMinor = 0;
+    if (hubRow) {
+      const { attachRideToHub } = await import("./partnerHubs");
+      sponsorDiscountMinor = await attachRideToHub(hubRow, ride, req.userId).catch((e: any) => {
+        console.error("[Hub] attach failed:", e?.message || e);
+        return 0;
+      });
+    }
+
     // Text the recipient their driver info + live tracking link. WhatsApp is
     // best-effort (sandbox sender in dev); SMS is the reliable channel.
     let recipientNotified = false;
     if (recipientPhone) {
-      const base = getBaseUrl(req);
-      const trackUrl = `${base}/track/${ride.shareToken}`;
+      const trackUrl = publicTrackUrl(ride.shareToken);
       const sender = await storage.getUser(req.userId).catch(() => null);
       const who = sender?.name ? `${sender.name} booked` : "Someone booked";
       const driverLine = driverInfo
@@ -228,6 +246,7 @@ rideLinkRouter.post("/api/ridelink/book", requireLinkAuth, async (req: any, res)
     res.json({
       rideId: ride.id,
       shareToken: ride.shareToken,
+      trackingUrl: publicTrackUrl(ride.shareToken),
       otp: ride.otp,
       status: ride.status,
       fare: Number(ride.estimatedFare),
@@ -236,6 +255,7 @@ rideLinkRouter.post("/api/ridelink/book", requireLinkAuth, async (req: any, res)
       etaMin: matchedEtaMin ?? null,
       driver: driverInfo || null,
       recipientNotified,
+      sponsorDiscountMinor,
     });
   } catch (error: any) {
     console.error("[RideLink] book error:", error);
@@ -363,9 +383,21 @@ rideLinkRouter.get("/track/:token", (req, res) => {
   res.send(renderRidePage({ mode: "track", token }));
 });
 
-function renderRidePage(opts: { mode: "book" | "track"; token?: string }): string {
+interface HubBoot { slug: string; name: string; address: string; lat: number; lng: number; discountMinor: number; currency: string | null }
+
+rideLinkRouter.get("/hub/:slug", async (req, res) => {
+  const slug = String(req.params.slug || "");
+  if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(slug)) return res.status(404).send("Not found");
+  const { loadPublicHub } = await import("./partnerHubs");
+  const hub = await loadPublicHub(slug);
+  if (!hub) return res.status(404).send("This hub link isn't active.");
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(renderRidePage({ mode: "book", hub }));
+});
+
+function renderRidePage(opts: { mode: "book" | "track"; token?: string; hub?: HubBoot }): string {
   // \u003c-escape so no value can ever close the inline <script> block.
-  const boot = JSON.stringify({ mode: opts.mode, token: opts.token || null }).replace(/</g, "\\u003c");
+  const boot = JSON.stringify({ mode: opts.mode, token: opts.token || null, hub: opts.hub || null }).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -446,6 +478,7 @@ footer a{color:var(--amber);text-decoration:none;font-weight:600}
 
 <!-- STEP: ROUTE -->
 <section id="s-route">
+  <div class="card hidden" id="hub-banner" style="border-color:var(--amber)"><b id="hub-name"></b><div class="sub" id="hub-sub" style="margin:4px 0 0"></div></div>
   <h1>Where to?</h1>
   <div class="sub">Live prices in seconds. Book only if you like the fare.</div>
   <div class="card">
@@ -538,6 +571,11 @@ footer a{color:var(--amber);text-decoration:none;font-weight:600}
     <div class="addr"><b>Fare</b><span id="t-fare"></span> <span style="color:var(--dim)">· cash to driver</span></div>
   </div>
   <div class="ok hidden" id="t-sent-note"></div>
+  <div class="card hidden" id="t-app-banner">
+    <div style="font-weight:700;margin-bottom:4px">Get this ride in the T Ride app</div>
+    <div class="sub" style="margin-bottom:10px">Sign in to T Ride with the phone number you booked with — this ride, your wallet rebates and receipts show up automatically.</div>
+    <a class="btn btn-amber" id="t-app-link" href="#" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Open or install T Ride</a>
+  </div>
   <button class="btn btn-red hidden" id="btn-cancel">Cancel this ride</button>
   <div class="err hidden" id="err-track"></div>
   <div class="linkline hidden" id="btn-again">Book another ride</div>
@@ -688,6 +726,7 @@ function completeReg(){
 }
 function doBook(){
   var payload={pickup:S.pickup,dropoff:S.dest,vehicleType:S.choice?S.choice.type:null};
+  if(BOOT.hub)payload.hubSlug=BOOT.hub.slug;
   if($("chk-someone").checked){
     payload.recipientPhone=$("in-rphone").value.trim();
     payload.recipientName=$("in-rname").value.trim();
@@ -708,6 +747,11 @@ function doBook(){
 /* ---------- tracking ---------- */
 function startTracking(){
   show("s-track");
+  if(/Android/i.test(navigator.userAgent)){
+    var play="https://play.google.com/store/apps/details?id=com.travony.rider";
+    $("t-app-link").href="intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.travony.rider;S.browser_fallback_url="+encodeURIComponent(play)+";end";
+    $("t-app-banner").classList.remove("hidden");
+  }
   if(S.booked){$("btn-cancel").classList.remove("hidden")}
   pollTrack();S.pollTimer=setInterval(pollTrack,5000);
   loadLeaflet();
@@ -889,6 +933,14 @@ if(micOk()){
 /* ---------- boot ---------- */
 (function(){
   if(BOOT.mode==="track"&&BOOT.token){S.shareToken=BOOT.token;startTracking();return}
+  if(BOOT.hub){
+    var H=BOOT.hub;
+    S.pickup={lat:H.lat,lng:H.lng,address:H.address};
+    $("in-pickup").value=H.name;$("in-pickup").readOnly=true;$("btn-gps").classList.add("hidden");
+    $("hub-name").textContent="Pickup at "+H.name;
+    $("hub-sub").textContent=H.address+(H.discountMinor>0&&H.currency?" · Sponsored discount of "+(H.discountMinor/100).toFixed(2)+" "+H.currency+" on your first ride today, while the sponsor's fund lasts.":"");
+    $("hub-banner").classList.remove("hidden");
+  }
   // Shared price link: /ride?pa=lat,lng,addr&pb=lat,lng,addr
   var qs=new URLSearchParams(location.search);
   var pa=qs.get("pa"),pb=qs.get("pb");

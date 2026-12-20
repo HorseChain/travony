@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, integer, decimal, boolean, timestamp, pgEnum, primaryKey, unique, index, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, decimal, boolean, timestamp, pgEnum, primaryKey, unique, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -282,6 +282,28 @@ export const rides = pgTable("rides", {
   // window it falls back to the normal broadcast pool automatically.
   targetDriverId: varchar("target_driver_id").references(() => drivers.id),
   targetExpiresAt: timestamp("target_expires_at"),
+  // Settlement engine: the partner / AI-agent API key that booked this ride
+  // (null for direct bookings) and that partner's commission, both written by
+  // the settlement engine at completion — never from client input.
+  partnerKeyId: varchar("partner_key_id"),
+  partnerPayout: decimal("partner_payout", { precision: 10, scale: 2 }),
+  // Corridors / arrival deadlines. All server-derived at booking; the fare in
+  // estimatedFare is locked before dispatch and never recomputed. The rebate is
+  // a separate amount applied at settlement (never a fare change).
+  corridorId: varchar("corridor_id"),
+  corridorName: text("corridor_name"),
+  corridorGroupId: varchar("corridor_group_id"),
+  arrivalDeadline: timestamp("arrival_deadline"),
+  hubType: text("hub_type"),
+  lockedDriverPayout: decimal("locked_driver_payout", { precision: 10, scale: 2 }),
+  corridorRebate: decimal("corridor_rebate", { precision: 10, scale: 2 }).default("0.00"),
+  // Rider's live device GPS while waiting for pickup (accepted/arriving only).
+  // Lets the driver navigate to exactly where the rider is standing right now
+  // instead of calling/texting to ask — this is reported directly by the
+  // rider's phone, never typed in, and is cleared once the trip starts.
+  riderLiveLat: decimal("rider_live_lat", { precision: 10, scale: 8 }),
+  riderLiveLng: decimal("rider_live_lng", { precision: 11, scale: 8 }),
+  riderLiveUpdatedAt: timestamp("rider_live_updated_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -1286,6 +1308,11 @@ export const scheduledArrivals = pgTable("scheduled_arrivals", {
   status: text("status").notNull().default("active"),
   lastScheduledKey: text("last_scheduled_key"),
   lastRideId: varchar("last_ride_id"),
+  // "Name the Moment": the fare is computed once at booking and locked here;
+  // dispatch uses it as-is (never re-priced, no dynamic multipliers).
+  lockedFare: decimal("locked_fare", { precision: 10, scale: 2 }),
+  lockedCurrency: text("locked_currency"),
+  momentKind: text("moment_kind"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -2110,6 +2137,34 @@ export const assistantInteractions = pgTable("assistant_interactions", {
 export type AssistantInteraction = typeof assistantInteractions.$inferSelect;
 export type InsertAssistantInteraction = typeof assistantInteractions.$inferInsert;
 
+// ===================== Assistant conversations (chat history) =====================
+// One row per chat thread, owned by exactly one user. Messages keep the card
+// the assistant showed so a reopened chat reads the same; the read endpoint
+// strips stale-number cards (quotes, balances) before returning them.
+export const assistantConversations = pgTable("assistant_conversations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  title: text("title").notNull().default("New chat"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => ({
+  userUpdatedIdx: index("assistant_conversations_user_updated_idx").on(t.userId, t.updatedAt),
+}));
+
+export const assistantMessages = pgTable("assistant_messages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  conversationId: varchar("conversation_id").references(() => assistantConversations.id, { onDelete: "cascade" }).notNull(),
+  role: text("role").notNull(), // user | assistant
+  text: text("text").notNull().default(""),
+  cards: jsonb("cards"), // array of card payloads (assistant messages only)
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => ({
+  convCreatedIdx: index("assistant_messages_conv_created_idx").on(t.conversationId, t.createdAt),
+}));
+
+export type AssistantConversation = typeof assistantConversations.$inferSelect;
+export type AssistantMessageRow = typeof assistantMessages.$inferSelect;
+
 // ===================== Travony Live: Trending & Search =====================
 // route_activity is the raw signal: one row per completed ride, keyed by
 // coarse zone names (never exact addresses/coords beyond rounded centroids).
@@ -2650,3 +2705,333 @@ export const funnelEvents = pgTable("funnel_events", {
   nameTimeIdx: index("funnel_events_name_time_idx").on(t.eventName, t.createdAt),
   streamIdx: index("funnel_events_stream_idx").on(t.streamId),
 }));
+
+
+// ---------------------------------------------------------------------------
+// Settlement engine + post-quantum ledger
+// ---------------------------------------------------------------------------
+
+// One row per settled ride. UNIQUE(ride_id) and UNIQUE(idempotency_key) are the
+// atomic claim that makes a duplicate or concurrent completion a no-op. Money
+// is stored as integer minor units (1/100 of the ride currency, the same
+// precision the rides table stores) so the split always sums exactly.
+export const rideSettlements = pgTable("ride_settlements", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  rideId: varchar("ride_id").references(() => rides.id).notNull().unique(),
+  idempotencyKey: varchar("idempotency_key", { length: 160 }).notNull().unique(),
+  channel: varchar("channel", { length: 16 }).notNull(), // direct | partner
+  partnerKeyId: varchar("partner_key_id"),
+  currency: varchar("currency", { length: 8 }).notNull(),
+  paymentMethod: varchar("payment_method", { length: 16 }).notNull(),
+  grossMinor: integer("gross_minor").notNull(),
+  driverMinor: integer("driver_minor").notNull(),
+  partnerMinor: integer("partner_minor").notNull().default(0),
+  platformMinor: integer("platform_minor").notNull(),
+  feeBps: integer("fee_bps").notNull(),
+  partnerBps: integer("partner_bps").notNull().default(0),
+  rebateMinor: integer("rebate_minor").notNull().default(0),
+  foundingTopupMinor: integer("founding_topup_minor").notNull().default(0),
+  ledgerEntryId: varchar("ledger_entry_id"),
+  settledAt: timestamp("settled_at").defaultNow().notNull(),
+}, (t) => [
+  index("ride_settlements_partner_idx").on(t.partnerKeyId, t.settledAt),
+]);
+
+export type RideSettlement = typeof rideSettlements.$inferSelect;
+
+// Marks when the settlement engine took over, so the reconciler never touches
+// rides that the legacy inline settlement already handled.
+export const settlementConfig = pgTable("settlement_config", {
+  key: varchar("key").primaryKey(),
+  value: text("value").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Versioned ML-DSA-65 public keys. Historical keys are never deleted, so a
+// receipt signed years ago stays verifiable after rotation.
+export const pqcKeys = pgTable("pqc_keys", {
+  keyId: varchar("key_id", { length: 64 }).primaryKey(),
+  algorithm: varchar("algorithm", { length: 24 }).notNull().default("ML-DSA-65"),
+  publicKey: text("public_key").notNull(), // base64
+  status: varchar("status", { length: 12 }).notNull().default("active"), // active | retired
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  retiredAt: timestamp("retired_at"),
+});
+
+export type PqcKey = typeof pqcKeys.$inferSelect;
+
+// Append-only hash-chained ledger. hash = SHA3-256(canonical payload JSON);
+// signature = ML-DSA-65 over the raw digest; edSignature = legacy Ed25519
+// signature over the same canonical JSON (transition period).
+export const ledgerEntries = pgTable("ledger_entries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  seq: integer("seq").notNull().unique(),
+  rideId: varchar("ride_id").references(() => rides.id).notNull().unique(),
+  idempotencyKey: varchar("idempotency_key", { length: 160 }).notNull().unique(),
+  payload: jsonb("payload").notNull(),
+  canonical: text("canonical").notNull(),
+  hash: varchar("hash", { length: 64 }).notNull().unique(),
+  prevHash: varchar("prev_hash", { length: 64 }).notNull(),
+  signingKeyId: varchar("signing_key_id", { length: 64 }).notNull().references(() => pqcKeys.keyId),
+  signature: text("signature").notNull(), // base64 ML-DSA-65
+  edSignature: text("ed_signature").notNull(), // base64 Ed25519
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type LedgerEntryRow = typeof ledgerEntries.$inferSelect;
+
+// Public timestamps of the ledger head, written to BNB Smart Chain as transaction
+// data. A row is claimed (unique per chain + head seq) BEFORE anything is sent,
+// so two servers can never anchor the same head twice.
+export const ledgerAnchors = pgTable("ledger_anchors", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  chain: varchar("chain", { length: 32 }).notNull(), // bsc | bsc-testnet
+  toSeq: integer("to_seq").notNull(),
+  headHash: varchar("head_hash", { length: 64 }).notNull(),
+  txHash: varchar("tx_hash", { length: 66 }),
+  blockNumber: integer("block_number"),
+  status: varchar("status", { length: 16 }).notNull().default("pending"), // pending | confirmed
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  confirmedAt: timestamp("confirmed_at"),
+}, (t) => ({ uniq: uniqueIndex("ledger_anchors_chain_seq").on(t.chain, t.toSeq) }));
+
+
+// ---------------------------------------------------------------------------
+// Corridors: published fixed-fare routes between two endpoints
+// ---------------------------------------------------------------------------
+export const corridors = pgTable("corridors", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  hubType: text("hub_type").notNull().default("other"), // airport | university | mosque | station | other
+  endpointAName: text("endpoint_a_name").notNull(),
+  endpointALat: decimal("endpoint_a_lat", { precision: 10, scale: 8 }).notNull(),
+  endpointALng: decimal("endpoint_a_lng", { precision: 11, scale: 8 }).notNull(),
+  endpointBName: text("endpoint_b_name").notNull(),
+  endpointBLat: decimal("endpoint_b_lat", { precision: 10, scale: 8 }).notNull(),
+  endpointBLng: decimal("endpoint_b_lng", { precision: 11, scale: 8 }).notNull(),
+  fixedFare: decimal("fixed_fare", { precision: 10, scale: 2 }).notNull(),
+  currency: text("currency").notNull().default("AED"),
+  regionCode: text("region_code").notNull().default("AE"),
+  activeFrom: timestamp("active_from"),
+  activeUntil: timestamp("active_until"),
+  // Optional daily window in minutes after local midnight (UTC offset below).
+  dailyStartMin: integer("daily_start_min"),
+  dailyEndMin: integer("daily_end_min"),
+  tzOffsetMinutes: integer("tz_offset_minutes").notNull().default(0),
+  foundingDriverGuarantee: boolean("founding_driver_guarantee").notNull().default(false),
+  status: text("status").notNull().default("active"), // active | paused
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type Corridor = typeof corridors.$inferSelect;
+
+// A forming/closed set of 2-3 riders booked on the same corridor + direction.
+export const corridorGroups = pgTable("corridor_groups", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  corridorId: varchar("corridor_id").references(() => corridors.id).notNull(),
+  direction: text("direction").notNull(), // ab | ba
+  status: text("status").notNull().default("forming"), // forming | closed
+  anchorPickupLat: decimal("anchor_pickup_lat", { precision: 10, scale: 8 }).notNull(),
+  anchorPickupLng: decimal("anchor_pickup_lng", { precision: 11, scale: 8 }).notNull(),
+  anchorDropoffLat: decimal("anchor_dropoff_lat", { precision: 10, scale: 8 }).notNull(),
+  anchorDropoffLng: decimal("anchor_dropoff_lng", { precision: 11, scale: 8 }).notNull(),
+  detourSeconds: integer("detour_seconds").notNull().default(0),
+  windowStartedAt: timestamp("window_started_at").defaultNow().notNull(),
+  closedAt: timestamp("closed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("corridor_groups_open_idx").on(t.corridorId, t.direction, t.status),
+]);
+export type CorridorGroup = typeof corridorGroups.$inferSelect;
+
+// Visible platform budget line. Every Founding Driver Guarantee top-up is one
+// row here (unique per ride) and also appears in platform_ledger as an
+// operational expense, so the spend is never silent.
+export const corridorBudgetEntries = pgTable("corridor_budget_entries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  rideId: varchar("ride_id").references(() => rides.id).notNull().unique(),
+  corridorId: varchar("corridor_id").notNull(),
+  kind: text("kind").notNull().default("founding_topup"),
+  amountMinor: integer("amount_minor").notNull(),
+  currency: text("currency").notNull(),
+  note: text("note"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type CorridorBudgetEntry = typeof corridorBudgetEntries.$inferSelect;
+
+// Ed25519 public keys registered by T Driver devices for signing trip checkpoints.
+export const driverDeviceKeys = pgTable("driver_device_keys", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  driverId: varchar("driver_id").references(() => drivers.id).notNull(),
+  publicKeyHex: varchar("public_key_hex", { length: 64 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  unique("driver_device_keys_driver_key_uq").on(t.driverId, t.publicKeyHex),
+]);
+
+// Device-signed GPS checkpoints, queued on the phone and uploaded when online.
+export const rideCheckpoints = pgTable("ride_checkpoints", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  rideId: varchar("ride_id").references(() => rides.id).notNull(),
+  driverId: varchar("driver_id").references(() => drivers.id).notNull(),
+  seq: integer("seq").notNull(),
+  kind: text("kind").notNull(), // start | point | end
+  lat: decimal("lat", { precision: 10, scale: 6 }).notNull(),
+  lng: decimal("lng", { precision: 11, scale: 6 }).notNull(),
+  deviceTs: timestamp("device_ts").notNull(),
+  signatureHex: text("signature_hex").notNull(),
+  publicKeyHex: varchar("public_key_hex", { length: 64 }).notNull(),
+  verified: boolean("verified").notNull().default(false),
+  receivedAt: timestamp("received_at").defaultNow().notNull(),
+}, (t) => [
+  unique("ride_checkpoints_ride_seq_uq").on(t.rideId, t.seq),
+]);
+export type RideCheckpoint = typeof rideCheckpoints.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Partner portal, commission payouts, prepaid voucher pools, organisation hubs
+// ---------------------------------------------------------------------------
+
+// One row per builder who signed up at /partners. The Stripe Connect account is
+// where commission payouts go; until it is enabled, commission only accrues.
+export const partnerAccounts = pgTable("partner_accounts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull().unique(),
+  displayName: text("display_name").notNull(),
+  contactEmail: text("contact_email"),
+  stripeConnectAccountId: text("stripe_connect_account_id"),
+  connectStatus: varchar("connect_status", { length: 16 }).notNull().default("none"), // none | pending | enabled
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type PartnerAccount = typeof partnerAccounts.$inferSelect;
+
+// Commission payouts. A row is written BEFORE the transfer so the amount is
+// held out of the balance; a failed transfer flips it to "failed" (released).
+export const partnerPayouts = pgTable("partner_payouts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  currency: varchar("currency", { length: 8 }).notNull(),
+  amountMinor: integer("amount_minor").notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("requested"), // requested | paid | failed
+  stripeTransferId: text("stripe_transfer_id"),
+  failureReason: text("failure_reason"),
+  idempotencyKey: varchar("idempotency_key", { length: 160 }).notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("partner_payouts_user_idx").on(t.userId, t.currency)]);
+export type PartnerPayout = typeof partnerPayouts.$inferSelect;
+
+// Prepaid sponsor pool. Money in = fundings; money out = discounts on rides that
+// actually completed plus a 5% service fee on each. It earns nothing while it
+// sits (zero-speculation rule). available = funded - reserved - spent.
+export const voucherPools = pgTable("voucher_pools", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sponsorUserId: varchar("sponsor_user_id").references(() => users.id).notNull(),
+  name: text("name").notNull(),
+  currency: varchar("currency", { length: 8 }).notNull(),
+  corridorId: varchar("corridor_id"),
+  hubId: varchar("hub_id"),
+  discountMinor: integer("discount_minor").notNull(), // flat discount per completed ride
+  fundedMinor: integer("funded_minor").notNull().default(0),
+  reservedMinor: integer("reserved_minor").notNull().default(0),
+  spentMinor: integer("spent_minor").notNull().default(0),
+  status: varchar("status", { length: 12 }).notNull().default("active"), // active | paused
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("voucher_pools_scope_idx").on(t.corridorId, t.hubId)]);
+export type VoucherPool = typeof voucherPools.$inferSelect;
+
+export const voucherFundings = pgTable("voucher_fundings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  poolId: varchar("pool_id").references(() => voucherPools.id).notNull(),
+  amountMinor: integer("amount_minor").notNull(),
+  reference: varchar("reference", { length: 160 }).notNull().unique(), // payment / bank reference — idempotency
+  source: varchar("source", { length: 16 }).notNull(), // stripe | admin
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const voucherRedemptions = pgTable("voucher_redemptions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  poolId: varchar("pool_id").references(() => voucherPools.id).notNull(),
+  rideId: varchar("ride_id").notNull().unique(), // one voucher per ride, ever
+  discountMinor: integer("discount_minor").notNull(),
+  feeMinor: integer("fee_minor").notNull(),
+  status: varchar("status", { length: 12 }).notNull().default("reserved"), // reserved | settled | released
+  settledDiscountMinor: integer("settled_discount_minor"),
+  settledFeeMinor: integer("settled_fee_minor"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("voucher_redemptions_pool_idx").on(t.poolId, t.status)]);
+export type VoucherRedemption = typeof voucherRedemptions.$inferSelect;
+
+// Organisation hubs: noderoad.net/hub/<slug>. Separate from the OpenClaw hubs.
+export const partnerHubs = pgTable("partner_hubs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  ownerUserId: varchar("owner_user_id").references(() => users.id).notNull(),
+  slug: varchar("slug", { length: 48 }).notNull().unique(),
+  name: text("name").notNull(),
+  address: text("address").notNull(),
+  lat: decimal("lat", { precision: 10, scale: 8 }).notNull(),
+  lng: decimal("lng", { precision: 11, scale: 8 }).notNull(),
+  subsidyPoolId: varchar("subsidy_pool_id"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type PartnerHub = typeof partnerHubs.$inferSelect;
+
+export const partnerHubRides = pgTable("partner_hub_rides", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  hubId: varchar("hub_id").references(() => partnerHubs.id).notNull(),
+  rideId: varchar("ride_id").notNull().unique(),
+  guestUserId: varchar("guest_user_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("partner_hub_rides_hub_idx").on(t.hubId, t.createdAt)]);
+
+// Dedicated-driver service contracts: a customer pays a flat, fixed fee
+// (admin-logged, agreed outside the app) for a driver to complete a defined
+// block of real rides for real riders. No money ever flows back to the
+// customer and no return/share of fare is promised — it is a plain service
+// purchase (like hiring a contracted driver), kept formally logged with a
+// public, read-only status page so the customer can verify progress.
+export const driverContractStatusEnum = pgEnum("driver_contract_status", ["active", "completed", "cancelled"]);
+
+export const driverContracts = pgTable("driver_contracts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  driverId: varchar("driver_id").references(() => drivers.id).notNull(),
+  createdByAdminId: varchar("created_by_admin_id").references(() => users.id).notNull(),
+  customerName: text("customer_name").notNull(),
+  customerPhone: text("customer_phone"),
+  totalRides: integer("total_rides").notNull(),
+  completedRides: integer("completed_rides").notNull().default(0),
+  flatFeeAmount: decimal("flat_fee_amount", { precision: 12, scale: 2 }).notNull(),
+  currency: text("currency").notNull().default("AED"),
+  status: driverContractStatusEnum("status").notNull().default("active"),
+  publicToken: varchar("public_token", { length: 40 }).notNull().unique(),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  completedAt: timestamp("completed_at"),
+  cancelledAt: timestamp("cancelled_at"),
+});
+export type DriverContract = typeof driverContracts.$inferSelect;
+
+export const driverContractRides = pgTable("driver_contract_rides", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  contractId: varchar("contract_id").references(() => driverContracts.id).notNull(),
+  rideId: varchar("ride_id").references(() => rides.id).notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("driver_contract_rides_contract_idx").on(t.contractId)]);
+export type DriverContractRide = typeof driverContractRides.$inferSelect;
+
+// Idempotent record of a scheduled arrival created through the agent gateway.
+// attribution lets the arrivals engine credit the partner when it dispatches.
+export const agentArrivalMoments = pgTable("agent_arrival_moments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  keyId: varchar("key_id").references(() => apiKeys.id).notNull(),
+  ownerId: varchar("owner_id").notNull(),
+  agentId: text("agent_id").notNull().default("unknown"),
+  idempotencyKey: varchar("idempotency_key", { length: 128 }).notNull(),
+  arrivalId: varchar("arrival_id").notNull(),
+  riderUserId: varchar("rider_user_id").notNull(),
+  estSpendUsd: decimal("est_spend_usd", { precision: 12, scale: 2 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  unique("agent_arrival_moments_key_idem_uq").on(t.keyId, t.idempotencyKey),
+  index("agent_arrival_moments_arrival_idx").on(t.arrivalId),
+]);

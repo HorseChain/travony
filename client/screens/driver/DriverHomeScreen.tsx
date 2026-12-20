@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { RideTermsCard, hasRideTerms } from "@/components/driver/RideTermsCard";
 import { View, StyleSheet, Pressable, Alert, Platform, Modal, Linking, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
@@ -68,6 +69,15 @@ interface RideRequest {
   combinedDriverEarnings?: number;
   currency?: string;
   stops?: Array<{ rideId: string; pickupAddress: string; dropoffAddress: string; fare: number; riderName?: string }>;
+  corridorName?: string | null;
+  arrivalDeadline?: string | null;
+  hubType?: string | null;
+  lockedDriverPayout?: string | null;
+  corridorRebate?: string | null;
+  amountDue?: string | null;
+  groupRiders?: number | null;
+  multiRiderBonus?: string | null;
+  groupDriverPayout?: string | null;
 }
 
 interface Hub {
@@ -1554,6 +1564,8 @@ export default function DriverHomeScreen() {
               ) : null}
             </View>
           </View>
+
+          {hasRideTerms(incomingRequest) ? <RideTermsCard terms={{ ...incomingRequest, currency: incomingRequest.currency }} /> : null}
 
           {incomingRequest.customerName ? (
             <View style={[styles.customerInfo, { backgroundColor: theme.backgroundElevated }]}>

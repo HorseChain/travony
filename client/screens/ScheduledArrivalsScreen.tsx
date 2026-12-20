@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTabBarInset } from "@/hooks/useTabBarInset";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import * as Location from "expo-location";
+import { useNavigation } from "@react-navigation/native";
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -59,6 +60,9 @@ interface ArrivalItem {
   arriveTimeLocal?: string | null;
   arriveAtUtc?: string | null;
   bufferMinutes: number;
+  lockedFare?: string | null;
+  lockedCurrency?: string | null;
+  momentKind?: string | null;
   status: string;
   lastRideId?: string | null;
   next: {
@@ -97,6 +101,7 @@ export default function ScheduledArrivalsScreen() {
   const tabBarInset = useTabBarInset();
   const { theme } = useTheme();
   const queryClient = useQueryClient();
+  const navigation = useNavigation<any>();
 
   const [creating, setCreating] = useState(false);
 
@@ -471,7 +476,9 @@ export default function ScheduledArrivalsScreen() {
                     .join(", ")} at ${item.arriveTimeLocal}`
                 : done
                   ? "Completed"
-                  : "One-time trip"}
+                  : item.lockedFare
+                    ? `One-time trip · fare locked at ${item.lockedCurrency || ""} ${Number(item.lockedFare).toFixed(2)}`.replace("  ", " ")
+                    : "One-time trip"}
             </ThemedText>
           </View>
           <Pressable hitSlop={8} onPress={() => confirmDelete(item)}>
@@ -537,8 +544,8 @@ export default function ScheduledArrivalsScreen() {
           <View style={{ flex: 1 }}>
             <ThemedText style={styles.heroTitle}>Rides that book themselves</ThemedText>
             <ThemedText style={[styles.heroText, { color: theme.textMuted }]}>
-              Tell us where you need to be and when. We work out the pickup time from live travel time, and a
-              driver is dispatched automatically — you never open the app.
+              Tell us where you need to be and when. We work out the pickup time from a time-of-day travel
+              estimate (not live traffic), and a driver is dispatched automatically — you never open the app.
             </ThemedText>
           </View>
         </View>
@@ -546,10 +553,18 @@ export default function ScheduledArrivalsScreen() {
         {creating ? (
           renderForm()
         ) : (
-          <Pressable style={styles.primaryButton} onPress={() => setCreating(true)}>
-            <Ionicons name="add" size={18} color={Colors.light.textOnPrimary} />
-            <ThemedText style={styles.primaryButtonText}>Schedule an arrival</ThemedText>
-          </Pressable>
+          <>
+            <Pressable style={styles.primaryButton} onPress={() => navigation.navigate("NameTheMoment")}>
+              <Ionicons name="flag-outline" size={18} color={Colors.light.textOnPrimary} />
+              <ThemedText style={styles.primaryButtonText}>Name the moment · locked fare</ThemedText>
+            </Pressable>
+            <Pressable
+              style={[styles.secondaryButton, { borderColor: theme.border, marginTop: Spacing.sm, alignSelf: "stretch" }]}
+              onPress={() => setCreating(true)}
+            >
+              <ThemedText style={{ color: theme.text }}>Set up a repeating weekly trip</ThemedText>
+            </Pressable>
+          </>
         )}
 
         <View style={{ marginTop: Spacing.lg }}>

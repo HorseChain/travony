@@ -15,6 +15,7 @@ import {
 } from "@shared/schema";
 import { and, eq, desc, gte, inArray, sql } from "drizzle-orm";
 import { sendHrsPayout, getPlatformAddress } from "./hrsToken";
+import { cryptoEnabled } from "./featureFlags";
 
 // ===================== The Car Ladder engine =====================
 // Fully deterministic server-side engine. The LLM never chooses vehicles or
@@ -409,8 +410,11 @@ export async function claimGoal(driverId: string): Promise<{
   let explorerUrl: string | undefined;
   let payoutAddress: string | null = null;
 
-  // Attempt on-chain HRS payout if platform wallet is configured
-  if (getPlatformAddress() && hrsAmount > 0) {
+  // Attempt on-chain HRS payout only while crypto is explicitly switched back
+  // on (ENABLE_FEATURES=crypto). With it off, the claim still records — the
+  // driver's ladder progress and claimed status are unaffected — but no HRS
+  // ever moves, matching every other crypto surface being off by default.
+  if (cryptoEnabled() && getPlatformAddress() && hrsAmount > 0) {
     try {
       // Look up driver's linked ETH wallet
       const [driver] = await db.select().from(drivers).where(eq(drivers.id, driverId)).limit(1);

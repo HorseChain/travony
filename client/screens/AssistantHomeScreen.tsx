@@ -24,18 +24,18 @@ import * as Location from "expo-location";
 import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthGate } from "@/hooks/useAuthGate";
-import { useLiteMode } from "@/hooks/useLiteMode";
+import { useLiteMode, litePollMs } from "@/hooks/useLiteMode";
 import { useVoiceAssistant } from "@/hooks/useVoiceAssistant";
 import { apiRequest } from "@/lib/query-client";
 import { Spacing, BorderRadius, Typography, Colors, Shadows } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
 import type { HomeStackParamList } from "@/navigation/HomeStackNavigator";
+import ChatDrawer, { CONVERSATIONS_KEY, type DrawerDestination } from "@/components/chat/ChatDrawer";
 import {
   AssistantCard,
   AssistantCardData,
@@ -46,11 +46,21 @@ import {
 type NavigationProp = NativeStackNavigationProp<HomeStackParamList, "Home">;
 type RouteProps = RouteProp<HomeStackParamList, "Home">;
 
+interface FollowUp {
+  id: string;
+  label: string;
+  icon: string;
+  message: string;
+}
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
-  card?: AssistantCardData | null;
+  /** One or two cards; the first is the primary answer. */
+  cards?: AssistantCardData[];
+  /** Quiet next-step chips, shown only under the latest assistant message. */
+  followUps?: FollowUp[];
 }
 
 interface HomeData {
@@ -68,6 +78,13 @@ const nextId = () => `m${Date.now()}-${msgSeq++}`;
 function timeParams() {
   const now = new Date();
   return { hour: now.getHours(), dow: now.getDay(), tzOffset: -now.getTimezoneOffset() };
+}
+
+// A superseded turn's booking card must never render: its Confirm button is a
+// live POST against a quote the rider has already moved past.
+function cardsFromResponse(res: any, stale: boolean): AssistantCardData[] {
+  const all: AssistantCardData[] = Array.isArray(res?.cards) ? res.cards : res?.card ? [res.card] : [];
+  return all.filter((c) => c && !(stale && c.type === "booking")).slice(0, 2);
 }
 
 function TypingDot({ delay, color }: { delay: number; color: string }) {
@@ -109,10 +126,9 @@ function TypingIndicator({ background, color }: { background: string; color: str
 
 export default function AssistantHomeScreen() {
   const insets = useSafeAreaInsets();
-  const tabBarHeight = useBottomTabBarHeight();
   const { theme, isDark } = useTheme();
   const { user } = useAuth();
-  const { requireAuth } = useAuthGate();
+  const { requireAuth, openLoginSheet } = useAuthGate();
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteProps>();
 
@@ -121,9 +137,12 @@ export default function AssistantHomeScreen() {
   const [thinking, setThinking] = useState(false);
   const [currentLocation, setCurrentLocation] = useState<{ lat: number; lng: number } | null>(null);
   const scrollRef = useRef<ScrollView>(null);
-  const shownActiveRide = useRef(false);
   const handledParamsKey = useRef<string | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  // Ride cards already shown inline in the chat — the pinned ride card skips them.
+  const [inlineRideIds, setInlineRideIds] = useState<string[]>([]);
 
   // Voice loop: record → server STT + same deterministic executor → TTS reply.
   const { liteMode } = useLiteMode();
@@ -154,6 +173,7 @@ export default function AssistantHomeScreen() {
     queryKey: [`/api/assistant/home?hour=${t.hour}&dow=${t.dow}&tzOffset=${t.tzOffset}`],
     enabled: !!user?.id,
     staleTime: 60000,
+    refetchInterval: litePollMs(20000, liteMode),
   });
 
   // Quiet location primer — the assistant quotes rides from where you are.
@@ -219,24 +239,31 @@ export default function AssistantHomeScreen() {
             pickup: pickupOverride !== undefined ? pickupOverride : pickup,
             destination,
             history: historySnapshot,
+            conversationId,
             ...tp,
           }),
         });
         const staleTyped = turnSeqRef.current !== mySeq;
+        if (res?.conversationId) {
+          setConversationId(res.conversationId);
+          queryClient.invalidateQueries({ queryKey: [CONVERSATIONS_KEY] });
+        }
         const asstMsg: ChatMessage = {
           id: nextId(),
           role: "assistant",
           text: res?.reply || "",
           // Same rule as voice: a superseded turn's booking card must not
           // render — its Confirm button would book a stale quote.
-          card: staleTyped && res?.card?.type === "booking" ? null : res?.card || null,
+          cards: cardsFromResponse(res, staleTyped),
+          followUps: Array.isArray(res?.followUps) ? res.followUps : [],
         };
         appendMessages([asstMsg]);
         // Only the LATEST turn may own the pending/quote state: a stale typed
         // response must not resurrect a superseded quote for a spoken "yes".
         if (!staleTyped) {
-          if (res?.card?.type === "booking") {
-            lastBookingRef.current = { msgId: asstMsg.id, card: res.card };
+          const bookingCard = (res?.cards || [res?.card]).find((c: any) => c?.type === "booking");
+          if (bookingCard) {
+            lastBookingRef.current = { msgId: asstMsg.id, card: bookingCard };
             voicePendingRef.current = { type: "booking" };
           } else {
             // A newer non-booking turn supersedes any old quote: a later spoken
@@ -251,14 +278,13 @@ export default function AssistantHomeScreen() {
             id: nextId(),
             role: "assistant",
             text: err?.message || "I hit a snag — please try that again.",
-            card: null,
           },
         ]);
       } finally {
         setThinking(false);
       }
     },
-    [appendMessages, messages, pickup, thinking, requireAuth]
+    [appendMessages, conversationId, messages, pickup, queryClient, thinking, requireAuth]
   );
 
   // Ride handoffs from the classic flows: SelectLocation and "Book Again" both
@@ -283,21 +309,6 @@ export default function AssistantHomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.params?.selectedLocation, route.params?.selectedPickup]);
 
-  // Surface an in-progress ride as the first thing in the conversation.
-  useEffect(() => {
-    if (home?.activeRideId && !shownActiveRide.current) {
-      shownActiveRide.current = true;
-      appendMessages([
-        {
-          id: nextId(),
-          role: "assistant",
-          text: "You have a ride in progress:",
-          card: { type: "live_ride", rideId: home.activeRideId },
-        },
-      ]);
-    }
-  }, [home?.activeRideId, appendMessages]);
-
   const handlers = {
     onPickPlace: (place: AssistantPoint & { label?: string }) => {
       sendToAssistant(place.label || place.address, {
@@ -306,7 +317,11 @@ export default function AssistantHomeScreen() {
         lng: place.lng,
       });
     },
-    onBooked: (_rideId: string) => {
+    onBooked: (rideId: string) => {
+      setInlineRideIds((prev) => (prev.includes(rideId) ? prev : [...prev, rideId]));
+      queryClient.invalidateQueries({
+        predicate: (q) => String(q.queryKey[0]).startsWith("/api/assistant/home"),
+      });
       // The card's own Confirm was used — drop the voice-pending quote so a
       // later spoken "yes" can't re-book it.
       lastBookingRef.current = null;
@@ -333,6 +348,82 @@ export default function AssistantHomeScreen() {
     },
   };
 
+  // ---- Chat history + drawer ------------------------------------------------
+  const startNewChat = useCallback(() => {
+    turnSeqRef.current += 1; // drop any in-flight reply from the old chat
+    lastBookingRef.current = null;
+    voicePendingRef.current = null;
+    setMessages([]);
+    setConversationId(null);
+    setInlineRideIds([]);
+    setInput("");
+    setThinking(false);
+  }, []);
+
+  const openConversation = useCallback(
+    async (id: string) => {
+      turnSeqRef.current += 1;
+      lastBookingRef.current = null;
+      voicePendingRef.current = null;
+      try {
+        const conv = await apiRequest(`/api/assistant/conversations/${id}`);
+        const loaded: ChatMessage[] = (conv?.messages || []).map((m: any) => ({
+          id: `h-${m.id}`,
+          role: m.role === "user" ? "user" : "assistant",
+          text: m.text || "",
+          cards: Array.isArray(m.cards) ? m.cards : [],
+        }));
+        setMessages(loaded);
+        setConversationId(conv?.id || id);
+        setInlineRideIds(
+          loaded.flatMap((m) =>
+            (m.cards || []).filter((c) => c.type === "live_ride").map((c: any) => c.rideId as string)
+          )
+        );
+        scrollToEnd();
+      } catch (err: any) {
+        appendMessages([
+          {
+            id: nextId(),
+            role: "assistant",
+            text: err?.message || "I couldn't open that chat. Please try again.",
+          },
+        ]);
+      }
+    },
+    [appendMessages, scrollToEnd]
+  );
+
+  const goToDestination = useCallback(
+    (key: DrawerDestination["key"]) => {
+      if (!requireAuth()) return;
+      const tabs = navigation.getParent() as any;
+      switch (key) {
+        case "trips":
+          tabs?.navigate("BookingsTab");
+          break;
+        case "wallet":
+          tabs?.navigate("WalletTab");
+          break;
+        case "live":
+          tabs?.navigate("SocialTab");
+          break;
+        case "rewards":
+          tabs?.navigate("ProfileTab", { screen: "Rewards", initial: false });
+          break;
+        case "help":
+          tabs?.navigate("ProfileTab", { screen: "Help", initial: false });
+          break;
+        default:
+          tabs?.navigate("ProfileTab", { screen: "Profile" });
+      }
+    },
+    [navigation, requireAuth]
+  );
+
+  const pinnedRideId =
+    home?.activeRideId && !inlineRideIds.includes(home.activeRideId) ? home.activeRideId : null;
+
   const handleSend = () => {
     const text = input;
     setInput("");
@@ -341,7 +432,16 @@ export default function AssistantHomeScreen() {
 
   // ---- Voice loop -----------------------------------------------------------
   const replaceCard = useCallback((msgId: string, newCard: AssistantCardData) => {
-    setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, card: newCard } : m)));
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? { ...m, cards: (m.cards || []).map((c) => (c.type === "booking" ? newCard : c)) }
+          : m
+      )
+    );
+    if (newCard.type === "live_ride") {
+      setInlineRideIds((prev) => (prev.includes(newCard.rideId) ? prev : [...prev, newCard.rideId]));
+    }
   }, []);
 
   // A spoken "yes" executes EXACTLY what a card tap would: the server-built
@@ -353,7 +453,7 @@ export default function AssistantHomeScreen() {
         const pendingBooking = lastBookingRef.current;
         if (!pendingBooking) {
           appendMessages([
-            { id: nextId(), role: "assistant", text: "That quote is gone — ask me for a new one.", card: null },
+            { id: nextId(), role: "assistant", text: "That quote is gone — ask me for a new one." },
           ]);
           return;
         }
@@ -387,7 +487,6 @@ export default function AssistantHomeScreen() {
               id: nextId(),
               role: "assistant",
               text: err?.message || "Booking didn't go through — try the Confirm button on the card.",
-              card: null,
             },
           ]);
         } finally {
@@ -414,7 +513,6 @@ export default function AssistantHomeScreen() {
               id: nextId(),
               role: "assistant",
               text: err?.message || "I couldn't cancel from here — open the ride card to cancel.",
-              card: null,
             },
           ]);
         }
@@ -440,10 +538,15 @@ export default function AssistantHomeScreen() {
             history: historySnapshot,
             pending: voicePendingRef.current,
             wantAudio: !liteMode, // Lite Mode: text-only replies, no TTS download
+            conversationId,
             ...tp,
           }),
         });
         const stale = turnSeqRef.current !== mySeq; // a newer turn superseded this one
+        if (res?.conversationId) {
+          setConversationId(res.conversationId);
+          queryClient.invalidateQueries({ queryKey: [CONVERSATIONS_KEY] });
+        }
         const newMsgs: ChatMessage[] = [];
         if (res?.transcript) newMsgs.push({ id: nextId(), role: "user", text: res.transcript });
         const asstMsg: ChatMessage = {
@@ -452,14 +555,16 @@ export default function AssistantHomeScreen() {
           text: res?.reply || "",
           // A stale booking card must not be rendered: its Confirm button is a
           // live POST and the quote was superseded by a newer turn.
-          card: stale && res?.card?.type === "booking" ? null : res?.card || null,
+          cards: cardsFromResponse(res, stale),
+          followUps: Array.isArray(res?.followUps) ? res.followUps : [],
         };
         newMsgs.push(asstMsg);
         appendMessages(newMsgs);
         if (!stale) {
           voicePendingRef.current = res?.pending || null;
-          if (res?.card?.type === "booking") {
-            lastBookingRef.current = { msgId: asstMsg.id, card: res.card };
+          const spokenBooking = (res?.cards || [res?.card]).find((c: any) => c?.type === "booking");
+          if (spokenBooking) {
+            lastBookingRef.current = { msgId: asstMsg.id, card: spokenBooking };
             voicePendingRef.current = { type: "booking" };
           }
           if (res?.action) await executeVoiceAction(res.action);
@@ -475,13 +580,12 @@ export default function AssistantHomeScreen() {
             id: nextId(),
             role: "assistant",
             text: err?.message || "Voice hit a snag — please try again, or type instead.",
-            card: null,
           },
         ]);
         voice.finishTurn();
       }
     },
-    [appendMessages, executeVoiceAction, liteMode, messages, pickup, voice]
+    [appendMessages, conversationId, executeVoiceAction, liteMode, messages, pickup, queryClient, voice]
   );
 
   const onMicPress = useCallback(async () => {
@@ -526,26 +630,63 @@ export default function AssistantHomeScreen() {
   const serverChips = (home?.chips || []).filter((c) => !hiddenChipIds.includes(c.id));
   const chips = user?.id ? serverChips : guestChips;
   const conversationStarted = messages.length > 0;
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
   return (
     <View style={[styles.container, { backgroundColor: theme.backgroundRoot }]}>
-      {/* Top bar: brand + map escape hatch */}
+      {/* Top bar: menu · brand · new chat / map */}
       <View style={[styles.topBar, { paddingTop: insets.top + Spacing.sm }]}>
+        <Pressable
+          onPress={() => setDrawerOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Open menu"
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.iconButton,
+            { backgroundColor: theme.backgroundDefault, opacity: pressed ? 0.8 : 1 },
+          ]}
+        >
+          <Ionicons name="menu" size={22} color={theme.text} />
+        </Pressable>
         <View style={styles.brandRow}>
           <View style={[styles.brandDot, { backgroundColor: theme.primary }]} />
           <ThemedText style={styles.brandText}>Travony</ThemedText>
         </View>
-        <Pressable
-          onPress={() => navigation.navigate("MapHome", {})}
-          style={({ pressed }) => [
-            styles.mapButton,
-            { backgroundColor: theme.backgroundDefault, opacity: pressed ? 0.8 : 1 },
-          ]}
-        >
-          <Ionicons name="map-outline" size={16} color={theme.text} />
-          <ThemedText style={styles.mapButtonText}>Map</ThemedText>
-        </Pressable>
+        <View style={styles.topActions}>
+          <Pressable
+            onPress={() => navigation.navigate("MapHome", {})}
+            accessibilityRole="button"
+            accessibilityLabel="Pick a place on the map"
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.iconButton,
+              { backgroundColor: theme.backgroundDefault, opacity: pressed ? 0.8 : 1 },
+            ]}
+          >
+            <Ionicons name="map-outline" size={20} color={theme.text} />
+          </Pressable>
+          {conversationStarted ? (
+            <Pressable
+              onPress={startNewChat}
+              accessibilityRole="button"
+              accessibilityLabel="Start a new chat"
+              hitSlop={6}
+              style={({ pressed }) => [
+                styles.iconButton,
+                { backgroundColor: theme.backgroundDefault, opacity: pressed ? 0.8 : 1 },
+              ]}
+            >
+              <Ionicons name="create-outline" size={20} color={theme.text} />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
+
+      {pinnedRideId ? (
+        <Animated.View entering={FadeInDown.duration(220)} style={styles.pinnedRide}>
+          <AssistantCard card={{ type: "live_ride", rideId: pinnedRideId }} handlers={handlers} />
+        </Animated.View>
+      ) : null}
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -650,7 +791,32 @@ export default function AssistantHomeScreen() {
                     </ThemedText>
                   </View>
                   {m.text ? <ThemedText style={styles.assistantText}>{m.text}</ThemedText> : null}
-                  {m.card ? <AssistantCard card={m.card} handlers={handlers} /> : null}
+                  {(m.cards || []).map((c, i) => (
+                    <AssistantCard key={`${m.id}-c${i}`} card={c} handlers={handlers} />
+                  ))}
+                  {m.id === lastAssistantId && !thinking && m.followUps && m.followUps.length > 0 ? (
+                    <Animated.View entering={FadeInDown.duration(260).delay(120)} style={styles.followUps}>
+                      {m.followUps.map((f) => (
+                        <Pressable
+                          key={f.id}
+                          onPress={() => sendToAssistant(f.message)}
+                          accessibilityRole="button"
+                          accessibilityLabel={f.label}
+                          style={({ pressed }) => [
+                            styles.chip,
+                            {
+                              backgroundColor: theme.backgroundDefault,
+                              borderColor: theme.border,
+                              transform: [{ scale: pressed ? 0.95 : 1 }],
+                            },
+                          ]}
+                        >
+                          <Ionicons name={f.icon as any} size={14} color={theme.primary} />
+                          <ThemedText style={styles.chipText}>{f.label}</ThemedText>
+                        </Pressable>
+                      ))}
+                    </Animated.View>
+                  ) : null}
                 </Animated.View>
               )
             )
@@ -682,37 +848,6 @@ export default function AssistantHomeScreen() {
           </View>
         ) : null}
 
-        {/* Adaptive chips */}
-        {conversationStarted && chips.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.chipsScroll}
-            contentContainerStyle={styles.chipsRow}
-            keyboardShouldPersistTaps="handled"
-          >
-            {chips.map((chip) => (
-              <Pressable
-                key={chip.id}
-                onPress={() => handleChip(chip)}
-                disabled={thinking}
-                style={({ pressed }) => [
-                  styles.chip,
-                  {
-                    backgroundColor: theme.backgroundDefault,
-                    borderColor: theme.border,
-                    opacity: thinking ? 0.8 : 1,
-                    transform: [{ scale: pressed ? 0.95 : 1 }],
-                  },
-                ]}
-              >
-                <Ionicons name={chip.icon as any} size={14} color={theme.primary} />
-                <ThemedText style={styles.chipText}>{chip.label}</ThemedText>
-              </Pressable>
-            ))}
-          </ScrollView>
-        ) : null}
-
         {/* Input bar */}
         <View
           style={[
@@ -720,7 +855,7 @@ export default function AssistantHomeScreen() {
             {
               backgroundColor: theme.backgroundDefault,
               borderColor: theme.border,
-              marginBottom: keyboardVisible ? Spacing.sm : tabBarHeight + Spacing.sm,
+              marginBottom: keyboardVisible ? Spacing.sm : Math.max(insets.bottom, Spacing.md),
             },
           ]}
         >
@@ -784,6 +919,16 @@ export default function AssistantHomeScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+
+      <ChatDrawer
+        visible={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        activeConversationId={conversationId}
+        onNewChat={startNewChat}
+        onOpenConversation={openConversation}
+        onNavigate={goToDestination}
+        onSignIn={() => openLoginSheet()}
+      />
     </View>
   );
 }
@@ -791,6 +936,30 @@ export default function AssistantHomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  iconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  topActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.sm,
+    minWidth: 40,
+    justifyContent: "flex-end",
+  },
+  pinnedRide: {
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.sm,
+  },
+  followUps: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
   },
   topBar: {
     flexDirection: "row",

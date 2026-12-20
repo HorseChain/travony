@@ -111,6 +111,26 @@ function framesDir(postId: string): string {
   return path.join(FRAMES_ROOT, postId.replace(/[^a-zA-Z0-9-]/g, ""));
 }
 
+
+/** Timestamp (ms) of the newest buffered frame for a live stream, or null. */
+export async function latestStreamFrameTime(postId: string): Promise<number | null> {
+  const names = await fs.readdir(framesDir(postId)).catch(() => [] as string[]);
+  let best = 0;
+  for (const n of names) {
+    const t = Number(n.replace(/\.jpg$/, ""));
+    if (Number.isFinite(t) && t > best) best = t;
+  }
+  return best || null;
+}
+
+/** Newest buffered frame (JPEG bytes) for a live stream, or null. */
+export async function getLatestStreamFrame(postId: string): Promise<{ buf: Buffer; capturedAt: number } | null> {
+  const t = await latestStreamFrameTime(postId);
+  if (!t) return null;
+  const buf = await fs.readFile(path.join(framesDir(postId), `${t}.jpg`)).catch(() => null);
+  return buf ? { buf, capturedAt: t } : null;
+}
+
 const lastFrameAt = new Map<string, number>();
 const frameCountCache = new Map<string, number>();
 

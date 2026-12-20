@@ -50,7 +50,7 @@ export async function getTvSnapshot(): Promise<TvSnapshot> {
   } catch (err) {
     console.error("[channelFeatures] tv snapshot failed:", err);
   }
-  return { url: `${channelBaseUrl()}/tv`, liveCount };
+  return { url: `${channelBaseUrl()}/live`, liveCount };
 }
 
 /** Chat-ready TV card text (channel adapters may translate/format further). */

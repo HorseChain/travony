@@ -30,8 +30,8 @@ export const FEATURES = {
   ev: false,
   /** Free prayer rides subscription surfaces. */
   prayerRides: false,
-  /** On-Time Arrivals (deadline ride scheduling). */
-  onTimeArrivals: false,
+  /** On-Time Arrivals + Name the Moment (deadline ride scheduling). Owner approved. The server must also have ENABLE_FEATURES=onTimeArrivals. */
+  onTimeArrivals: true,
   /** Shared/pooled tuk-tuk rides ("Share & save" in the booking sheet). */
   pooling: false,
   /** Name Your Fare rider bidding. */

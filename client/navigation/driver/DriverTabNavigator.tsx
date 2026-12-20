@@ -14,6 +14,7 @@ import Animated, {
 
 import { useTheme } from "@/hooks/useTheme";
 import { Colors, BorderRadius, Motion } from "@/constants/theme";
+import { useCheckpointSync } from "@/hooks/useCheckpointSync";
 import { useDriverRideNotifications } from "@/hooks/useDriverRideNotifications";
 import { useNotificationAlerts } from "@/hooks/useNotifications";
 import { useAuth } from "@/hooks/useAuth";
@@ -104,6 +105,7 @@ export default function DriverTabNavigator() {
   const { openLoginSheet } = useAuthGate();
 
   useDriverRideNotifications();
+  useCheckpointSync();
   useNotificationAlerts();
 
   const pillColor = isDark

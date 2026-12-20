@@ -23,6 +23,7 @@ import {
 import { randomUUID } from "crypto";
 import { getRegionByCode, detectRegionFromCoordinates } from "./regionService";
 import { getLiveTelegramStreams, getTravonyBaseUrl } from "./telegramStreaming";
+import { cryptoEnabled } from "./featureFlags";
 import * as brain from "./bookingBrain";
 import {
   channelBaseUrl,
@@ -461,7 +462,7 @@ async function sendTvCard(chatId: number): Promise<void> {
   const text = await buildTvCardText();
   await sendTelegramMessage(chatId, text, {
     reply_markup: {
-      inline_keyboard: [[{ text: "📺 Watch Travony TV", url: `${channelBaseUrl()}/tv` }]],
+      inline_keyboard: [[{ text: "📺 Watch Travony TV", url: `${channelBaseUrl()}/live` }]],
     },
   } as any);
 }
@@ -741,13 +742,12 @@ async function showPaymentChoice(chatId: number, session: RiderSession): Promise
 Car: ${session.chosen.label}
 Estimated fare: <b>${session.currency || "AED"} ${session.chosen.fare.toFixed(2)}</b>
 
-<b>Cash</b> — pay your driver directly when you arrive.
-<b>Crypto (USDT)</b> — we'll send a secure pay link to settle in crypto from your wallet when the trip ends.`;
+<b>Cash</b> — pay your driver directly when you arrive.${cryptoEnabled() ? "\n<b>Crypto (USDT)</b> — we'll send a secure pay link to settle in crypto from your wallet when the trip ends." : ""}`;
   await sendTelegramMessage(chatId, text, {
     reply_markup: {
       inline_keyboard: [
         [{ text: "Cash to driver", callback_data: "r:pay:cash" }],
-        [{ text: "Crypto (USDT)", callback_data: "r:pay:usdt" }],
+        ...(cryptoEnabled() ? [[{ text: "Crypto (USDT)", callback_data: "r:pay:usdt" }]] : []),
         [
           { text: "Back", callback_data: "r:rebook:car" },
           { text: "Cancel", callback_data: "r:cancelbook" },
@@ -2265,7 +2265,7 @@ async function handleRiderCallback(chatId: number, data: string, firstName: stri
       session.step = undefined;
       return true;
     }
-    session.paymentMethod = data === "r:pay:usdt" ? "usdt" : "cash";
+    session.paymentMethod = data === "r:pay:usdt" && cryptoEnabled() ? "usdt" : "cash";
     await showConfirm(chatId, session);
     return true;
   }

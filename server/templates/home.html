@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Travony — Verified Arrivals, public ledger</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="Name the moment you must be there. Travony works back to the pickup time and locks the fare before dispatch. Drivers keep at least 90%, the fee is capped at 10%, and every ride is signed in a public ledger." />
+  <meta property="og:title" content="Travony — Verified Arrivals, public ledger" />
+  <meta property="og:description" content="Name the moment you must be there. Locked fare, capped fee, public signed ledger." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://noderoad.net/" />
+  <meta property="og:image" content="https://noderoad.net/icons/icon-192.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="canonical" href="https://noderoad.net/" />
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-readable site summary" />
+  <link rel="mcp-server" href="/.well-known/mcp.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "Organization", "name": "Travony", "url": "https://noderoad.net/", "logo": "https://noderoad.net/icons/icon-512.png" },
+    { "@type": "WebSite", "name": "Travony", "url": "https://noderoad.net/" }
+  ]
+}
+  </script>
+  <style>
+    :root { --ink:#171a20; --accent:#12b981; --bg:#05070a; --card:#0e1319; --line:rgba(255,255,255,.12); --dim:rgba(255,255,255,.62); --radius:6px; }
+    * { margin:0; padding:0; box-sizing:border-box; -webkit-font-smoothing:antialiased; }
+    html { scroll-behavior:smooth; }
+    body { font-family:"Helvetica Neue","Segoe UI",Arial,sans-serif; color:#fff; background:var(--bg); overflow-x:hidden; }
+    a { color:inherit; }
+
+    nav { position:fixed; top:0; left:0; right:0; z-index:100; display:flex; align-items:center; justify-content:space-between; padding:0 2rem; height:56px; transition:background .35s, box-shadow .35s; }
+    nav.solid { background:rgba(5,7,10,.88); backdrop-filter:blur(14px); box-shadow:0 1px 0 var(--line); }
+    .brand { color:#fff; text-decoration:none; font-weight:700; letter-spacing:.35em; font-size:.95rem; text-transform:uppercase; }
+    .brand span { color:var(--accent); }
+    .nav-links { display:flex; gap:.25rem; align-items:center; }
+    .nv { color:#fff; text-decoration:none; font-size:.82rem; font-weight:500; padding:.45rem .9rem; border-radius:var(--radius); background:transparent; border:0; cursor:pointer; font-family:inherit; }
+    .nv:hover { background:rgba(255,255,255,.08); }
+    .nv.cta { background:var(--accent); color:#04150f; font-weight:700; }
+    #navAuth.authed { color:#7ef0c0; }
+    @media (max-width:720px) { .nav-links .hide-m { display:none; } nav { padding:0 1rem; } }
+    .auth-toast { position:fixed; left:50%; bottom:92px; transform:translateX(-50%) translateY(160%); background:rgba(17,19,24,.96); border:1px solid var(--line); border-radius:999px; color:#fff; padding:.75rem 1.4rem; font-size:.88rem; z-index:160; max-width:92vw; transition:transform .35s, opacity .35s; opacity:0; pointer-events:none; text-align:center; }
+    .auth-toast.show { transform:translateX(-50%) translateY(0); opacity:1; }
+
+    /* Hero */
+    .hero { position:relative; min-height:100vh; min-height:100svh; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:8rem 1.25rem 4rem; background:#000 url('/landing/hero.jpg') center/cover; isolation:isolate; }
+    .hero::after { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(180deg,rgba(0,0,0,.6),rgba(0,0,0,.45) 50%,rgba(5,7,10,1)); }
+    .hero h1 { font-size:clamp(2.1rem,5.8vw,3.9rem); font-weight:600; line-height:1.06; max-width:900px; }
+    .hero .sub { color:rgba(255,255,255,.88); font-size:clamp(1rem,1.7vw,1.2rem); max-width:640px; margin:1rem auto 2rem; }
+    .actions { display:flex; gap:1rem; flex-wrap:wrap; justify-content:center; margin-bottom:3rem; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; min-width:250px; height:46px; padding:0 1.8rem; border-radius:var(--radius); border:0; cursor:pointer; font-size:.92rem; font-weight:700; font-family:inherit; text-decoration:none; transition:transform .15s, opacity .2s; }
+    .btn:active { transform:scale(.985); }
+    .btn-primary { background:var(--accent); color:#04150f; }
+    .btn-ghost { background:rgba(255,255,255,.12); color:#fff; border:1px solid rgba(255,255,255,.3); backdrop-filter:blur(8px); }
+    .btn:disabled { opacity:.55; cursor:wait; }
+    @media (max-width:560px) { .btn { min-width:86vw; } }
+    .guarantees { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:.9rem; width:100%; max-width:1040px; }
+    .g { background:rgba(10,14,18,.68); backdrop-filter:blur(10px); border:1px solid var(--line); border-radius:14px; padding:1.2rem 1rem; text-align:left; }
+    .g b { display:block; font-size:1.9rem; font-weight:700; color:var(--accent); line-height:1.1; }
+    .g strong { display:block; font-size:.95rem; margin:.35rem 0 .25rem; }
+    .g span { font-size:.8rem; color:var(--dim); line-height:1.45; display:block; }
+    .fine { max-width:760px; margin:1.2rem auto 0; font-size:.78rem; color:rgba(255,255,255,.55); line-height:1.5; }
+    .hero-links { margin-top:1.4rem; font-size:.88rem; }
+    .hero-links a { color:#7ef0c0; text-underline-offset:3px; }
+
+    section.block { padding:6rem 1.25rem; display:flex; flex-direction:column; align-items:center; }
+    h2 { font-size:clamp(1.8rem,4.4vw,2.8rem); font-weight:600; text-align:center; margin-bottom:.7rem; }
+    .lead { color:var(--dim); text-align:center; max-width:600px; margin:0 auto 2.4rem; font-size:.98rem; line-height:1.5; }
+
+    /* Planner */
+    #plan { background:linear-gradient(180deg,var(--bg),#0b1016); }
+    .card { width:100%; max-width:640px; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:1.6rem; }
+    .fld { margin-bottom:1.15rem; position:relative; }
+    .fld > label { display:block; font-size:.7rem; font-weight:700; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); margin-bottom:.45rem; }
+    input[type=text], input[type=tel], input[type=date], input[type=time], select, textarea {
+      width:100%; height:46px; padding:0 .9rem; font-size:1rem; font-family:inherit; color:#fff; background:#0a0f14; border:1px solid rgba(255,255,255,.2); border-radius:var(--radius); outline:none;
+    }
+    textarea { height:110px; padding:.7rem .9rem; resize:vertical; font-size:.9rem; }
+    input:focus, select:focus, textarea:focus { border-color:var(--accent); }
+    select option { background:#0a0f14; }
+    .chips { display:flex; gap:.5rem; flex-wrap:wrap; }
+    .chip { flex:1 1 calc(20% - .5rem); min-width:96px; height:52px; border:1px solid rgba(255,255,255,.2); border-radius:var(--radius); background:#0a0f14; color:#fff; font-size:.85rem; font-weight:600; font-family:inherit; cursor:pointer; }
+    .chip small { display:block; font-weight:400; font-size:.66rem; color:var(--dim); margin-top:1px; }
+    .chip.on { background:var(--accent); border-color:var(--accent); color:#04150f; }
+    .chip.on small { color:rgba(4,21,15,.7); }
+    .row2 { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; }
+    @media (max-width:520px) { .row2 { grid-template-columns:1fr; } }
+    .sugg { position:absolute; left:0; right:0; top:100%; z-index:20; background:#0a0f14; border:1px solid rgba(255,255,255,.25); border-radius:var(--radius); margin-top:2px; max-height:220px; overflow:auto; }
+    .sugg button { display:block; width:100%; text-align:left; background:none; border:0; color:#fff; padding:.65rem .8rem; font:inherit; font-size:.86rem; cursor:pointer; border-bottom:1px solid var(--line); }
+    .sugg button:hover { background:rgba(255,255,255,.08); }
+    .picked { font-size:.8rem; color:#7ef0c0; margin-top:.35rem; }
+    .seg { display:flex; border:1px solid rgba(255,255,255,.2); border-radius:var(--radius); overflow:hidden; margin-bottom:.5rem; }
+    .seg button { flex:1; height:40px; background:#0a0f14; border:0; color:#fff; font:inherit; font-size:.84rem; cursor:pointer; }
+    .seg button.on { background:#fff; color:#000; font-weight:700; }
+    .check-banner { display:none; background:rgba(255,176,32,.12); border:1px solid rgba(255,176,32,.5); color:#ffcf70; border-radius:var(--radius); padding:.75rem .9rem; font-size:.84rem; margin-bottom:1.1rem; line-height:1.5; }
+    .check-banner.show { display:block; }
+    .err { display:none; background:#3a1613; color:#ffb4ab; border-radius:var(--radius); padding:.8rem 1rem; font-size:.88rem; margin-top:1rem; }
+    .err.show { display:block; }
+    .plan-out { display:none; margin-top:1.4rem; border-top:1px solid var(--line); padding-top:1.3rem; }
+    .plan-out.show { display:block; }
+    .times { display:grid; grid-template-columns:repeat(3,1fr); gap:.6rem; margin-bottom:1rem; }
+    .t { background:#0a0f14; border:1px solid var(--line); border-radius:10px; padding:.8rem .6rem; text-align:center; }
+    .t .k { font-size:.62rem; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); }
+    .t .v { font-size:1.3rem; font-weight:700; margin-top:.2rem; font-variant-numeric:tabular-nums; }
+    .t.hi { border-color:var(--accent); } .t.hi .v { color:var(--accent); }
+    .fare { display:flex; align-items:baseline; justify-content:space-between; gap:1rem; background:rgba(18,185,129,.1); border:1px solid rgba(18,185,129,.45); border-radius:12px; padding:.9rem 1rem; margin-bottom:1rem; }
+    .fare b { font-size:1.6rem; color:var(--accent); font-variant-numeric:tabular-nums; }
+    .fare span { font-size:.78rem; color:var(--dim); max-width:55%; text-align:right; }
+    .explain { list-style:none; font-size:.84rem; color:var(--dim); line-height:1.7; margin-bottom:1rem; }
+    .explain li::before { content:"· "; color:var(--accent); }
+    .confirm-row { display:flex; gap:.6rem; align-items:flex-start; font-size:.84rem; color:#ddd; margin:1rem 0; line-height:1.45; }
+    .confirm-row input { margin-top:3px; accent-color:var(--accent); width:18px; height:18px; flex:none; }
+    .done { display:none; text-align:center; padding:1rem .4rem; }
+    .done.show { display:block; }
+    .done h3 { font-size:1.4rem; margin-bottom:.5rem; color:var(--accent); }
+    .done p { color:var(--dim); font-size:.92rem; line-height:1.55; }
+    details.fwd { width:100%; max-width:640px; margin-top:1.2rem; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:1rem 1.2rem; }
+    details.fwd summary { cursor:pointer; font-weight:600; font-size:.95rem; }
+    details.fwd p { color:var(--dim); font-size:.82rem; margin:.7rem 0; line-height:1.5; }
+    .btn-sm { min-width:0; height:40px; font-size:.84rem; margin-top:.6rem; }
+    .mic-inline { display:inline-flex; align-items:center; gap:.4rem; background:none; border:1px solid rgba(255,255,255,.3); color:#fff; border-radius:999px; padding:.4rem .9rem; font:inherit; font-size:.8rem; cursor:pointer; margin-bottom:1rem; }
+
+    /* Ledger band */
+    .ledger-band { background:#05070a; text-align:center; border-top:1px solid var(--line); }
+    .lb-stats { display:flex; gap:1rem; flex-wrap:wrap; justify-content:center; margin:0 0 2rem; }
+    .lb-stat { background:rgba(255,255,255,.035); border:1px solid var(--line); border-radius:14px; padding:1.1rem 1.6rem; min-width:170px; }
+    .lb-stat b { display:block; font-size:1.8rem; font-variant-numeric:tabular-nums; }
+    .lb-stat span { font-size:.74rem; color:var(--dim); }
+
+    /* Counters (only present above the trip threshold) */
+    .net-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:.9rem; width:100%; max-width:1000px; margin-bottom:1.6rem; }
+    .stat { background:rgba(255,255,255,.035); border:1px solid var(--line); border-radius:14px; padding:1.3rem .9rem; text-align:center; }
+    .stat .v { font-size:2rem; font-weight:700; font-variant-numeric:tabular-nums; }
+    .stat .k { font-size:.68rem; letter-spacing:.16em; text-transform:uppercase; color:var(--dim); margin-top:.4rem; }
+    .net-sub { width:100%; max-width:1000px; font-size:.72rem; letter-spacing:.2em; text-transform:uppercase; color:rgba(255,255,255,.45); margin:1.2rem 0 .8rem; }
+    .city-row { display:flex; gap:.8rem; flex-wrap:wrap; width:100%; max-width:1000px; }
+    .ccard { flex:1 1 150px; max-width:240px; background:rgba(255,255,255,.035); border:1px solid var(--line); border-radius:12px; padding:.95rem 1rem; }
+    .ccard .cn { font-weight:600; } .ccard .cs { font-size:.78rem; color:var(--dim); margin-top:.3rem; }
+
+
+    /* ---- Polish layer: motion, depth, structure ---- */
+    :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+    #progress { position:fixed; top:0; left:0; height:2px; width:0; background:linear-gradient(90deg,var(--accent),#7ef0c0); z-index:200; transition:width .1s linear; }
+    .nv.active { background:rgba(255,255,255,.1); }
+    .rv { opacity:0; transform:translateY(26px); transition:opacity .8s cubic-bezier(.2,.7,.2,1), transform .8s cubic-bezier(.2,.7,.2,1); transition-delay:var(--d,0s); }
+    .rv.in { opacity:1; transform:none; }
+    .eyebrow { font-size:.72rem; font-weight:700; letter-spacing:.24em; text-transform:uppercase; color:var(--accent); text-align:center; margin-bottom:.9rem; }
+    .hero-route { position:absolute; inset:0; width:100%; height:100%; z-index:-1; opacity:.55; pointer-events:none; }
+    .hero-route path.line { fill:none; stroke:var(--accent); stroke-width:2; stroke-linecap:round; stroke-dasharray:6 10; animation:dash 3.2s linear infinite; filter:drop-shadow(0 0 6px rgba(18,185,129,.7)); }
+    .hero-route path.glow { fill:none; stroke:rgba(18,185,129,.14); stroke-width:14; stroke-linecap:round; }
+    .hero-route circle { fill:#7ef0c0; }
+    .hero-route .ping { fill:none; stroke:#7ef0c0; stroke-width:1.5; transform-box:fill-box; transform-origin:center; animation:ping 2.4s ease-out infinite; }
+    @keyframes dash { to { stroke-dashoffset:-64; } }
+    @keyframes ping { 0% { transform:scale(.4); opacity:.9; } 100% { transform:scale(2.6); opacity:0; } }
+    .hero h1 .grad { background:linear-gradient(90deg,#fff,#7ef0c0 60%,#12b981); -webkit-background-clip:text; background-clip:text; color:transparent; }
+    .btn-primary { box-shadow:0 8px 30px rgba(18,185,129,.35); }
+    .btn-primary:hover { transform:translateY(-2px); box-shadow:0 12px 36px rgba(18,185,129,.5); }
+    .btn-ghost:hover { background:rgba(255,255,255,.2); transform:translateY(-2px); }
+    .g { transition:transform .3s, border-color .3s, background .3s; position:relative; overflow:hidden; }
+    .g::before { content:""; position:absolute; inset:0; background:radial-gradient(240px circle at var(--mx,50%) var(--my,0%), rgba(18,185,129,.18), transparent 60%); opacity:0; transition:opacity .3s; pointer-events:none; }
+    .g:hover { transform:translateY(-4px); border-color:rgba(18,185,129,.55); }
+    .g:hover::before { opacity:1; }
+    .scroll-cue { margin-top:2rem; width:22px; height:36px; border:1.5px solid rgba(255,255,255,.4); border-radius:12px; position:relative; }
+    .scroll-cue::after { content:""; position:absolute; left:50%; top:7px; width:3px; height:7px; margin-left:-1.5px; background:#fff; border-radius:2px; animation:cue 1.8s infinite; }
+    @keyframes cue { 0% { opacity:0; transform:translateY(0); } 40% { opacity:1; } 100% { opacity:0; transform:translateY(12px); } }
+
+    /* How it works */
+    #how { background:var(--bg); }
+    .steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:1rem; width:100%; max-width:1040px; counter-reset:st; }
+    .step { position:relative; background:linear-gradient(180deg,#0e1319,#0a0e13); border:1px solid var(--line); border-radius:16px; padding:1.6rem 1.3rem 1.4rem; transition:transform .3s, border-color .3s; }
+    .step:hover { transform:translateY(-4px); border-color:rgba(18,185,129,.5); }
+    .step .n { width:34px; height:34px; border-radius:50%; background:rgba(18,185,129,.14); border:1px solid rgba(18,185,129,.5); color:var(--accent); font-weight:700; display:flex; align-items:center; justify-content:center; margin-bottom:1rem; font-size:.9rem; }
+    .step h3 { font-size:1.05rem; margin-bottom:.45rem; }
+    .step p { font-size:.86rem; color:var(--dim); line-height:1.55; }
+
+    /* Planner progress + timeline */
+    .stepper { display:flex; gap:.4rem; margin-bottom:1.3rem; }
+    .stepper i { flex:1; height:3px; border-radius:2px; background:rgba(255,255,255,.14); transition:background .4s; }
+    .stepper i.on { background:var(--accent); }
+    .card { box-shadow:0 30px 80px rgba(0,0,0,.45); background:linear-gradient(180deg,#111821,#0c1117); }
+    .chip { transition:transform .15s, background .2s, border-color .2s; }
+    .chip:hover { border-color:var(--accent); transform:translateY(-1px); }
+    .tl { position:relative; height:74px; margin:.4rem .6rem 1.4rem; }
+    .tl-track { position:absolute; left:0; right:0; top:30px; height:4px; border-radius:2px; background:rgba(255,255,255,.12); }
+    .tl-fill { position:absolute; left:0; top:30px; height:4px; border-radius:2px; background:linear-gradient(90deg,var(--accent),#7ef0c0); width:0; transition:width 1.1s cubic-bezier(.2,.7,.2,1); }
+    .tl-node { position:absolute; top:22px; transform:translateX(-50%); text-align:center; font-size:.64rem; letter-spacing:.06em; color:var(--dim); white-space:nowrap; }
+    .tl-node b { display:block; width:20px; height:20px; border-radius:50%; background:#0a0f14; border:2px solid rgba(255,255,255,.35); margin:0 auto 6px; transition:border-color .4s .5s, background .4s .5s; }
+    .tl-node.on b { border-color:var(--accent); background:var(--accent); }
+    .tl-node span { display:block; font-variant-numeric:tabular-nums; color:#fff; font-size:.78rem; font-weight:700; }
+    .tl-node.up { top:-4px; } .tl-node.up b { order:2; }
+    .mic-inline svg, .vb-mic svg { display:block; }
+    .mic-inline svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+    .mic-inline:hover { border-color:var(--accent); color:#7ef0c0; }
+
+    /* What we claim */
+    #claims { background:#070a0e; border-top:1px solid var(--line); }
+    .claims-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:1rem; width:100%; max-width:1040px; }
+    .claim { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:1.4rem 1.3rem; }
+    .claim h3 { font-size:.78rem; letter-spacing:.18em; text-transform:uppercase; color:var(--accent); margin-bottom:.9rem; }
+    .claim.no h3 { color:#ffcf70; }
+    .claim ul { list-style:none; }
+    .claim li { font-size:.87rem; color:#d6dbe1; line-height:1.55; padding:.5rem 0 .5rem 1.4rem; border-top:1px solid rgba(255,255,255,.06); position:relative; }
+    .claim li:first-child { border-top:0; }
+    .claim li::before { content:""; position:absolute; left:0; top:.95rem; width:8px; height:8px; border-radius:50%; background:var(--accent); }
+    .claim.no li::before { background:#ffcf70; }
+    .lb-live { display:inline-flex; align-items:center; gap:.5rem; font-size:.78rem; color:var(--dim); margin-bottom:1.4rem; }
+    .lb-live i { width:8px; height:8px; border-radius:50%; background:var(--dim); }
+    .lb-live i.on { background:var(--accent); animation:pulse2 2s infinite; }
+    @keyframes pulse2 { 0%,100% { box-shadow:0 0 0 0 rgba(18,185,129,.6); } 50% { box-shadow:0 0 0 7px rgba(18,185,129,0); } }
+    @media (prefers-reduced-motion: reduce) { .rv { opacity:1; transform:none; transition:none; } .hero-route path.line, .hero-route .ping, .scroll-cue::after, .lb-live i.on { animation:none; } html { scroll-behavior:auto; } }
+
+    footer { padding:2.5rem 1.25rem 7rem; text-align:center; font-size:.82rem; color:rgba(255,255,255,.5); border-top:1px solid var(--line); }
+    footer a { margin:0 .7rem; text-decoration:none; }
+    footer a:hover { color:#fff; }
+
+    /* Voice bar */
+    .voicebar { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:150; display:flex; align-items:center; gap:.8rem; width:min(560px,94vw); background:rgba(14,19,25,.96); border:1px solid rgba(255,255,255,.22); border-radius:999px; padding:.5rem .6rem .5rem .6rem; backdrop-filter:blur(14px); box-shadow:0 14px 44px rgba(0,0,0,.55); }
+    .vb-mic { flex:none; width:46px; height:46px; border-radius:50%; border:0; background:var(--accent); color:#04150f; cursor:pointer; display:flex; align-items:center; justify-content:center; }
+    .vb-mic svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+    .vb-mic.rec { background:#ff5a5f; animation:pulse 1.2s infinite; }
+    @keyframes pulse { 0%,100% { box-shadow:0 0 0 0 rgba(255,90,95,.6); } 50% { box-shadow:0 0 0 10px rgba(255,90,95,0); } }
+    .vb-text { flex:1; min-width:0; font-size:.84rem; line-height:1.35; color:rgba(255,255,255,.85); }
+    .vb-text small { display:block; font-size:.7rem; color:rgba(255,255,255,.5); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .vb-text .vb-main { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  </style>
+</head>
+<body>
+
+<div id="progress"></div>
+<nav id="nav">
+  <a class="brand" href="#top">Travony<span>.</span></a>
+  <div class="nav-links">
+    <a class="nv hide-m" href="#how" data-sec="how">How it works</a>
+    <a class="nv hide-m" href="#plan" data-sec="plan">Plan</a>
+    <a class="nv hide-m" href="#claims" data-sec="claims">Guarantees</a>
+    <a class="nv hide-m" href="/live">Live</a>
+    <a class="nv hide-m" href="/ledger">Ledger</a>
+    <button class="nv" id="navAuth" type="button">Sign up</button>
+    <a class="nv cta" href="#plan">Schedule</a>
+  </div>
+</nav>
+<div class="auth-toast" id="authToast" role="status"></div>
+
+<!-- HERO -->
+<header class="hero" id="top">
+  <svg class="hero-route" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <path class="glow" d="M-20 700 C 220 620, 300 360, 560 420 S 900 640, 1220 200"/>
+    <path class="line" d="M-20 700 C 220 620, 300 360, 560 420 S 900 640, 1220 200"/>
+    <circle cx="1120" cy="246" r="6"/><circle class="ping" cx="1120" cy="246" r="6"/>
+  </svg>
+  <div class="eyebrow rv">Verified Arrivals</div>
+  <h1 class="rv" style="--d:.05s">Be there on the minute.<br /><span class="grad">Proof in public.</span></h1>
+  <p class="sub rv" style="--d:.15s">Name the moment you must be at the door. Travony works back to your pickup time and locks the fare before a driver is sent.</p>
+  <div class="actions rv" style="--d:.25s">
+    <a class="btn btn-primary" href="#plan">Schedule a Verified Arrival</a>
+    <a class="btn btn-ghost" href="/ledger">Verify Public Ledger</a>
+  </div>
+  <div class="guarantees rv" style="--d:.35s" aria-label="Fixed guarantees">
+    <div class="g"><b>90%</b><strong>Driver share</strong><span>Drivers keep at least 90% of every fare. The split is worked out by the server, not typed in.</span></div>
+    <div class="g"><b>10%</b><strong>Fee cap</strong><span>The platform fee can never go above 10% of a fare. A region can set it lower.</span></div>
+    <div class="g"><b>0%</b><strong>Dynamic surge</strong><span>On Verified Arrivals the fare is locked before dispatch. No demand, time-of-day or traffic pricing.</span></div>
+    <div class="g"><b>ML-DSA-65</b><strong>Post-quantum signed</strong><span>Every completed ride gets a hash-chained entry signed with a post-quantum signature (FIPS 204).</span></div>
+  </div>
+  <p class="fine">Surge-free applies to Verified Arrivals and fixed corridors. Ordinary on-demand rides can still carry a demand price, capped by region.</p>
+  <p class="hero-links"><a href="/live">Watch live journeys &rarr;</a></p>
+  <div class="scroll-cue" aria-hidden="true"></div>
+</header>
+
+<!-- HOW IT WORKS -->
+<section class="block" id="how">
+  <div class="eyebrow rv">How it works</div>
+  <h2 class="rv">From a deadline to a driver at your door</h2>
+  <p class="lead rv">You give us the one time that matters. We do the arithmetic and show our work.</p>
+  <div class="steps">
+    <div class="step rv"><div class="n">1</div><h3>Name the moment</h3><p>A flight, a lecture, a hotel check-in, a mall or a prayer. Say it, type it or paste the confirmation.</p></div>
+    <div class="step rv" style="--d:.08s"><div class="n">2</div><h3>We work backwards</h3><p>From the door time we subtract the drive, a traffic allowance and a safety margin. Every minute is shown to you.</p></div>
+    <div class="step rv" style="--d:.16s"><div class="n">3</div><h3>The fare is locked</h3><p>One price, calculated by our server from the route. It does not change after you confirm.</p></div>
+    <div class="step rv" style="--d:.24s"><div class="n">4</div><h3>Signed on the ledger</h3><p>When the ride completes, the fare split is recorded in a public, hash-chained, post-quantum-signed ledger.</p></div>
+  </div>
+</section>
+
+<!-- NAME THE MOMENT -->
+<section class="block" id="plan">
+  <div class="eyebrow rv">Name the Moment</div>
+  <h2 class="rv">Tell us when you must be there</h2>
+  <p class="lead rv">We plan the pickup backwards, price it once, and lock the fare before a driver is sent.</p>
+
+  <div class="card rv" id="planCard">
+    <div id="formBlock">
+      <div class="stepper" id="stepper" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div>
+      <button class="mic-inline" type="button" id="micInline"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg> Fill this by voice</button>
+      <div class="check-banner" id="checkBanner"></div>
+
+      <div class="fld">
+        <label>What is the moment?</label>
+        <div class="chips" id="kinds">
+          <button type="button" class="chip" data-k="flight">Flight<small>departure</small></button>
+          <button type="button" class="chip" data-k="lecture">Lecture<small>start time</small></button>
+          <button type="button" class="chip on" data-k="hotel">Hotel<small>arrival</small></button>
+          <button type="button" class="chip" data-k="mall">Mall<small>arrival</small></button>
+          <button type="button" class="chip" data-k="prayer">Prayer<small>with wudu time</small></button>
+        </div>
+      </div>
+
+      <div class="fld" id="airportRow" style="display:none">
+        <label for="airport">Departure airport</label>
+        <select id="airport"><option value="">Choose an airport…</option></select>
+        <div class="picked" id="airportNote"></div>
+      </div>
+
+      <div class="fld" id="destRow">
+        <label for="dest">Where must you be?</label>
+        <input type="text" id="dest" placeholder="Hotel, mall, campus or mosque" autocomplete="off" />
+        <div class="sugg" id="destSugg" style="display:none"></div>
+        <div class="picked" id="destPicked"></div>
+      </div>
+
+      <div class="fld">
+        <label id="whenLabel">When does it start?</label>
+        <div class="row2">
+          <input type="date" id="date" />
+          <input type="time" id="time" />
+        </div>
+      </div>
+
+      <div class="fld">
+        <label>Pickup</label>
+        <div class="seg">
+          <button type="button" class="on" id="pickGeo">Use my location</button>
+          <button type="button" id="pickType">Type an address</button>
+        </div>
+        <input type="text" id="pickup" placeholder="Pickup address" autocomplete="off" style="display:none" />
+        <div class="sugg" id="pickSugg" style="display:none"></div>
+        <div class="picked" id="pickPicked"></div>
+      </div>
+
+      <button class="btn btn-primary" style="width:100%" id="planBtn" type="button">Plan my pickup</button>
+      <div class="err" id="err"></div>
+
+      <div class="plan-out" id="planOut">
+        <div class="tl" id="tl" aria-hidden="true"></div>
+        <div class="times">
+          <div class="t"><div class="k">Driver moves</div><div class="v" id="tDispatch">—</div></div>
+          <div class="t"><div class="k">Pickup</div><div class="v" id="tPickup">—</div></div>
+          <div class="t hi"><div class="k">At the door</div><div class="v" id="tDoor">—</div></div>
+        </div>
+        <div class="fare"><b id="fareAmt">—</b><span id="fareNote"></span></div>
+        <ul class="explain" id="explain"></ul>
+        <div class="fld"><label for="rName">Your name</label><input type="text" id="rName" maxlength="60" autocomplete="name" /></div>
+        <div class="fld"><label for="rPhone">Phone (with country code)</label><input type="tel" id="rPhone" placeholder="+971 50 123 4567" autocomplete="tel" /></div>
+        <label class="confirm-row"><input type="checkbox" id="confirmBox" /><span>These details are correct. I understand the fare is locked at the amount shown and I pay the driver in cash.</span></label>
+        <button class="btn btn-primary" style="width:100%" id="bookBtn" type="button">Lock fare and book</button>
+      </div>
+    </div>
+
+    <div class="done" id="done">
+      <h3>Booked</h3>
+      <p id="doneText"></p>
+      <button class="btn btn-ghost btn-sm" id="again" type="button">Plan another</button>
+    </div>
+  </div>
+
+  <details class="fwd" id="fwd">
+    <summary>Forward to ride: paste a flight, hotel or calendar invite</summary>
+    <p>Paste the text of a flight confirmation, a hotel booking or a calendar invite. We read the details into the card above. You check them and confirm. The fare is never taken from what you paste.</p>
+    <textarea id="fwdText" placeholder="Paste the confirmation here"></textarea>
+    <button class="btn btn-ghost btn-sm" id="fwdBtn" type="button">Read it into the card</button>
+    <div class="err" id="fwdErr"></div>
+  </details>
+</section>
+
+<!-- WHAT WE CLAIM -->
+<section class="block" id="claims">
+  <div class="eyebrow rv">Plain terms</div>
+  <h2 class="rv">What is guaranteed, and what is not</h2>
+  <p class="lead rv">Every line here is something the platform enforces or something we tell you we do not.</p>
+  <div class="claims-grid">
+    <div class="claim rv"><h3>Enforced by the platform</h3><ul>
+      <li>The driver receives at least 90% of the fare. The platform fee is capped at 10%.</li>
+      <li>Verified Arrivals and fixed corridors carry no demand, time-of-day or traffic pricing.</li>
+      <li>The fare is calculated on our server. It is never read from your screen, voice or pasted text.</li>
+      <li>Completed rides are recorded once, in a hash-chained ledger signed with ML-DSA-65.</li>
+    </ul></div>
+    <div class="claim no rv" style="--d:.1s"><h3>Not claimed</h3><ul>
+      <li>Ordinary on-demand rides can still show a demand price, capped by region.</li>
+      <li>Traffic time comes from a time-of-day model. It is not a live traffic feed.</li>
+      <li>Airport lead times are common guidance. Always check with your airline.</li>
+      <li>The ledger is signed and chained. It is not a blockchain, and we say so on the ledger page.</li>
+    </ul></div>
+  </div>
+</section>
+
+<!-- LEDGER BAND -->
+<section class="block ledger-band" id="ledger-band" style="display:none">
+  <div class="eyebrow">Public ledger</div>
+  <h2>Every ride is public and checkable.</h2>
+  <div class="lb-live"><i id="lbDot"></i><span id="lbState">Connecting…</span></div>
+  <p class="lead">Each completed ride is recorded with its fare, the platform fee and the driver's share. Signed, chained, and checkable by anyone. No names, no addresses.</p>
+  <div class="lb-stats" id="lbStats"></div>
+  <a class="btn btn-primary" href="/ledger">Open the ledger</a>
+</section>
+
+<!--COUNTERS_START-->
+<section class="block" id="network" style="background:#070a0e;border-top:1px solid var(--line)">
+  <h2>The network</h2>
+  <p class="lead">Real numbers from completed rides. Anything that is zero stays hidden.</p>
+  <div class="net-grid" id="netTotals"></div>
+  <div class="net-sub" id="citiesHead" style="display:none">Live by city</div>
+  <div class="city-row" id="netCities"></div>
+</section>
+<script>
+(function(){
+  function stat(box,v,k){ var d=document.createElement("div"); d.className="stat"; var a=document.createElement("div"); a.className="v"; a.textContent=Number(v).toLocaleString(); var b=document.createElement("div"); b.className="k"; b.textContent=k; d.appendChild(a); d.appendChild(b); box.appendChild(d); }
+  fetch("/api/network/stats").then(function(r){return r.json();}).then(function(s){
+    var box=document.getElementById("netTotals");
+    var items=[[s.network&&s.network.ridesCompleted,"Rides completed"],[s.live&&s.live.driversOnline,"Drivers online"],[s.live&&s.live.ridesInProgress,"Rides in progress"],[s.network&&s.network.hubs,"Hubs"]];
+    items.forEach(function(i){ if(i[0]>0) stat(box,i[0],i[1]); });
+    var cities=(s.cities&&s.cities.active)||[];
+    var row=document.getElementById("netCities"), shown=0;
+    cities.forEach(function(c){ var n=c.drivers>0?c.drivers:c.riders; if(!c.name||!(n>0)) return; shown++; var d=document.createElement("div"); d.className="ccard"; var a=document.createElement("div"); a.className="cn"; a.textContent=c.name; var b=document.createElement("div"); b.className="cs"; b.textContent=n+(c.drivers>0?" drivers online":" riders connected"); d.appendChild(a); d.appendChild(b); row.appendChild(d); });
+    if(shown) document.getElementById("citiesHead").style.display="block";
+    if(!box.children.length) document.getElementById("network").style.display="none";
+  }).catch(function(){ document.getElementById("network").style.display="none"; });
+})();
+</script>
+<!--COUNTERS_END-->
+
+<footer>
+  <div>
+    <a href="/live">Live</a><a href="/ledger">Ledger</a><a href="/ride">Book by voice or text</a><a href="/drive">Drive with Travony</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a>
+  </div>
+  <div style="margin-top:.9rem">Travony. Verified arrivals and a public ride ledger.</div>
+</footer>
+
+<!-- Floating voice bar -->
+<div class="voicebar" id="voiceBar" role="region" aria-label="Voice">
+  <button class="vb-mic" id="vbMic" type="button" aria-label="Speak">
+    <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+  </button>
+  <div class="vb-text"><div class="vb-main" id="vbMain">Tap and say it: "Be at Dubai Mall at 7 pm tomorrow."</div><small id="vbSub"></small></div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var $=function(id){return document.getElementById(id);};
+  var TZ=-new Date().getTimezoneOffset();
+  var S={kind:"hotel",dest:null,pickup:null,plan:null,pendingVoice:false,fromDraft:false,status:null,pickMode:"geo"};
+  var KIND_WHEN={flight:"Flight departure time",lecture:"When does the lecture start?",hotel:"When must you arrive?",mall:"When must you arrive?",prayer:"Prayer time (adhan)"};
+
+  window.addEventListener("scroll",function(){ $("nav").classList.toggle("solid",window.scrollY>40); },{passive:true});
+
+  function fmt(iso){ return new Date(iso).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}); }
+  function showErr(el,msg){ el.textContent=msg||""; el.classList.toggle("show",!!msg); }
+  function debounce(fn,ms){ var t; return function(){ var a=arguments,c=this; clearTimeout(t); t=setTimeout(function(){fn.apply(c,a);},ms); }; }
+
+  /* ---------- kinds ---------- */
+  function setKind(k){
+    S.kind=k;
+    Array.prototype.forEach.call(document.querySelectorAll("#kinds .chip"),function(c){ c.classList.toggle("on",c.getAttribute("data-k")===k); });
+    $("airportRow").style.display = k==="flight" ? "block" : "none";
+    $("destRow").style.display = k==="flight" ? "none" : "block";
+    $("whenLabel").textContent = KIND_WHEN[k]||"When?";
+    resetPlan();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("#kinds .chip"),function(c){ c.addEventListener("click",function(){ setKind(c.getAttribute("data-k")); }); });
+
+  function resetPlan(){ S.plan=null; $("planOut").classList.remove("show"); $("confirmBox").checked=false; }
+  ["date","time","airport"].forEach(function(id){ $(id).addEventListener("change",resetPlan); });
+
+  /* ---------- status (airports, switch state, tested languages) ---------- */
+  fetch("/api/moment/status").then(function(r){return r.json();}).then(function(s){
+    S.status=s;
+    var sel=$("airport");
+    s.airports.forEach(function(a){ var o=document.createElement("option"); o.value=a.code; o.textContent=a.name; sel.appendChild(o); });
+    sel.addEventListener("change",function(){
+      var a=s.airports.filter(function(x){return x.code===sel.value;})[0];
+      $("airportNote").textContent = a ? "Typical advice: be at the terminal "+Math.floor(a.minutes/60)+"h"+(a.minutes%60?" "+(a.minutes%60)+"m":"")+" before departure. Check your airline." : "";
+    });
+    var langs=(s.voice&&s.voice.testedLanguages)||[];
+    if(langs.length){ $("vbSub").textContent="Tested in "+langs.length+" languages: "+langs.map(function(l){return l.name;}).join(", "); }
+    else { $("vbSub").textContent="Voice works in your browser. No language list has been tested yet."; }
+    if(!s.schedulingEnabled){ $("vbSub").textContent += " Booking is not switched on yet."; }
+  }).catch(function(){});
+
+  /* ---------- place search ---------- */
+  function placeSearch(inputEl,suggEl,pickedEl,onPick){
+    var run=debounce(function(){
+      var q=inputEl.value.trim(); if(q.length<3){ suggEl.style.display="none"; return; }
+      var near=S.pickup?"&lat="+S.pickup.lat+"&lng="+S.pickup.lng:"";
+      fetch("/api/ridelink/places?q="+encodeURIComponent(q)+near).then(function(r){return r.json();}).then(function(list){
+        suggEl.textContent=""; if(!Array.isArray(list)||!list.length){ suggEl.style.display="none"; return; }
+        list.forEach(function(p){ var b=document.createElement("button"); b.type="button"; b.textContent=p.address; b.addEventListener("click",function(){ onPick(p); suggEl.style.display="none"; }); suggEl.appendChild(b); });
+        suggEl.style.display="block";
+      }).catch(function(){});
+    },350);
+    inputEl.addEventListener("input",function(){ onPick(null); run(); });
+  }
+  function setDest(p){ S.dest=p; $("destPicked").textContent=p?"Selected: "+p.address:""; if(p) $("dest").value=p.address.split(",")[0]; resetPlan(); }
+  function setPickup(p){ S.pickup=p; $("pickPicked").textContent=p?"Pickup: "+p.address:""; resetPlan(); }
+  placeSearch($("dest"),$("destSugg"),$("destPicked"),function(p){ if(p) setDest(p); else { S.dest=null; $("destPicked").textContent=""; } });
+  placeSearch($("pickup"),$("pickSugg"),$("pickPicked"),function(p){ if(p){ $("pickup").value=p.address.split(",")[0]; setPickup(p);} else { S.pickup=null; $("pickPicked").textContent=""; } });
+
+  function useGeo(){
+    S.pickMode="geo"; $("pickGeo").classList.add("on"); $("pickType").classList.remove("on"); $("pickup").style.display="none";
+    $("pickPicked").textContent="Finding you…";
+    if(!navigator.geolocation){ $("pickPicked").textContent="This browser can't share a location. Type an address instead."; return; }
+    navigator.geolocation.getCurrentPosition(function(pos){
+      var lat=pos.coords.latitude,lng=pos.coords.longitude;
+      fetch("/api/ridelink/revgeo?lat="+lat+"&lng="+lng).then(function(r){return r.json();}).then(function(d){ setPickup({lat:lat,lng:lng,address:d.address||"My location"}); }).catch(function(){ setPickup({lat:lat,lng:lng,address:"My location"}); });
+    },function(){ $("pickPicked").textContent="Location was blocked. Type an address instead."; },{enableHighAccuracy:false,timeout:10000});
+  }
+  $("pickGeo").addEventListener("click",useGeo);
+  $("pickType").addEventListener("click",function(){ S.pickMode="type"; $("pickType").classList.add("on"); $("pickGeo").classList.remove("on"); $("pickup").style.display="block"; $("pickup").focus(); });
+
+  /* ---------- plan + book ---------- */
+  function momentIso(){ var d=$("date").value,t=$("time").value; if(!d||!t) return null; var dt=new Date(d+"T"+t); return isNaN(dt.getTime())?null:dt.toISOString(); }
+  function reqBody(){ return {kind:S.kind,momentAt:momentIso(),airportCode:S.kind==="flight"?$("airport").value:null,pickup:S.pickup,dest:S.kind==="flight"?null:S.dest,tzOffsetMinutes:TZ}; }
+
+  function renderPlan(p){
+    S.plan=p;
+    $("tDispatch").textContent=fmt(p.dispatchAt); $("tPickup").textContent=fmt(p.pickupAt); $("tDoor").textContent=fmt(p.doorAt);
+    $("fareAmt").textContent=p.currency+" "+p.fare.toFixed(2); $("fareNote").textContent=p.fareNote;
+    var ul=$("explain"); ul.textContent="";
+    p.explain.concat([p.trafficNote,"Drive from "+p.pickup.address.split(",")[0]+" to "+p.dest.address.split(",")[0]+": "+p.distanceKm+" km."]).forEach(function(t){ var li=document.createElement("li"); li.textContent=t; ul.appendChild(li); });
+    $("planOut").classList.add("show"); window.drawTimeline&&window.drawTimeline(p);
+  }
+
+  function doPlan(){
+    showErr($("err"),"");
+    if(!momentIso()) return showErr($("err"),"Pick the date and time.");
+    if(!S.pickup) return showErr($("err"),"Share your location or choose a pickup address.");
+    if(S.kind==="flight"? !$("airport").value : !S.dest) return showErr($("err"),S.kind==="flight"?"Choose your departure airport.":"Pick the place from the list so we have its exact location.");
+    $("planBtn").disabled=true;
+    fetch("/api/moment/plan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(reqBody())}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});}).then(function(x){
+      $("planBtn").disabled=false;
+      if(!x.ok) return showErr($("err"),x.j.error||"Couldn't plan that.");
+      renderPlan(x.j);
+      $("planOut").scrollIntoView({behavior:"smooth",block:"center"});
+    }).catch(function(){ $("planBtn").disabled=false; showErr($("err"),"Network problem. Try again."); });
+  }
+  $("planBtn").addEventListener("click",doPlan);
+
+  function doBook(){
+    showErr($("err"),"");
+    if(!S.plan) return showErr($("err"),"Plan the pickup first.");
+    if(!$("rName").value.trim()) return showErr($("err"),"Enter your name.");
+    if(!$("rPhone").value.trim()) return showErr($("err"),"Enter your phone number with country code.");
+    if(!$("confirmBox").checked) return showErr($("err"),"Tick the box to confirm the details are correct.");
+    var body=reqBody(); body.name=$("rName").value.trim(); body.phone=$("rPhone").value.trim(); body.quotedFare=S.plan.fare;
+    $("bookBtn").disabled=true;
+    fetch("/api/moment/book",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {s:r.status,j:j};});}).then(function(x){
+      $("bookBtn").disabled=false; S.pendingVoice=false;
+      if(x.s===409&&x.j.plan){ renderPlan(x.j.plan); $("confirmBox").checked=false; return showErr($("err"),x.j.error); }
+      if(x.s!==201) return showErr($("err"),x.j.error||"Couldn't book that.");
+      var p=x.j.plan;
+      $("doneText").textContent="Fare locked at "+p.currency+" "+p.fare.toFixed(2)+". A driver is sent at "+fmt(p.dispatchAt)+" for a "+fmt(p.pickupAt)+" pickup, so you are at the door by "+fmt(p.doorAt)+". You pay the driver in cash.";
+      $("formBlock").style.display="none"; $("done").classList.add("show");
+    }).catch(function(){ $("bookBtn").disabled=false; showErr($("err"),"Network problem. Try again."); });
+  }
+  $("bookBtn").addEventListener("click",doBook);
+  $("again").addEventListener("click",function(){ $("done").classList.remove("show"); $("formBlock").style.display="block"; resetPlan(); });
+
+  /* ---------- applying drafts (forwarded text and voice) ---------- */
+  function applyFields(f,note){
+    if(f.kind) setKind(f.kind);
+    if(f.airportCode && S.status){ var ok=S.status.airports.some(function(a){return a.code===f.airportCode;}); if(ok){ $("airport").value=f.airportCode; $("airport").dispatchEvent(new Event("change")); } }
+    if(f.localDate) $("date").value=f.localDate;
+    if(f.localTime) $("time").value=f.localTime;
+    if(f.momentAtUtc){ var d=new Date(f.momentAtUtc); if(!isNaN(d)){ var p=function(n){return String(n).padStart(2,"0");}; $("date").value=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate()); $("time").value=p(d.getHours())+":"+p(d.getMinutes()); } }
+    if(f.destinationText && S.kind!=="flight"){
+      $("dest").value=f.destinationText; S.dest=null; $("destPicked").textContent="Choose the exact place from the list.";
+      var near=S.pickup?"&lat="+S.pickup.lat+"&lng="+S.pickup.lng:"";
+      fetch("/api/ridelink/places?q="+encodeURIComponent(f.destinationText)+near).then(function(r){return r.json();}).then(function(list){
+        var s=$("destSugg"); s.textContent=""; if(!Array.isArray(list)||!list.length) return;
+        list.forEach(function(p){ var b=document.createElement("button"); b.type="button"; b.textContent=p.address; b.addEventListener("click",function(){ setDest(p); s.style.display="none"; }); s.appendChild(b); });
+        s.style.display="block";
+      }).catch(function(){});
+    }
+    if(note){ $("checkBanner").textContent=note; $("checkBanner").classList.add("show"); } 
+  }
+
+  $("fwdBtn").addEventListener("click",function(){
+    showErr($("fwdErr"),"");
+    var text=$("fwdText").value; if(text.trim().length<6) return showErr($("fwdErr"),"Paste the confirmation text first.");
+    $("fwdBtn").disabled=true;
+    fetch("/api/moment/parse",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:text,tzOffsetMinutes:TZ})}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});}).then(function(x){
+      $("fwdBtn").disabled=false;
+      if(!x.ok) return showErr($("fwdErr"),x.j.error||"Couldn't read that.");
+      var d=x.j.draft; resetPlan();
+      applyFields(d,"Check these details before you continue: "+d.notes.join(" ")+" Nothing is booked until you confirm.");
+      $("planCard").scrollIntoView({behavior:"smooth",block:"start"});
+    }).catch(function(){ $("fwdBtn").disabled=false; showErr($("fwdErr"),"Network problem. Try again."); });
+  });
+
+  /* ---------- voice bar ---------- */
+  var rec=null, chunks=[], stream=null, autoStop=null, audioEl=null;
+  function vbSay(main){ $("vbMain").textContent=main; }
+  function pickMime(){ var c=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"]; for(var i=0;i<c.length;i++){ if(window.MediaRecorder&&MediaRecorder.isTypeSupported(c[i])) return c[i]; } return ""; }
+
+  function startRec(){
+    if(!navigator.mediaDevices||!window.MediaRecorder){ vbSay("This browser can't record. Type in the card instead."); return; }
+    if(!S.pickup && S.pickMode==="geo") useGeo();
+    navigator.mediaDevices.getUserMedia({audio:true}).then(function(st){
+      stream=st; chunks=[]; var mt=pickMime(); rec=mt?new MediaRecorder(st,{mimeType:mt}):new MediaRecorder(st);
+      rec.ondataavailable=function(e){ if(e.data&&e.data.size) chunks.push(e.data); };
+      rec.onstop=function(){ st.getTracks().forEach(function(t){t.stop();}); send(new Blob(chunks,{type:rec.mimeType||"audio/webm"})); };
+      rec.start(); $("vbMic").classList.add("rec"); vbSay("Listening… tap again when you are done.");
+      autoStop=setTimeout(stopRec,14000);
+    }).catch(function(){ vbSay("Microphone access was blocked. You can still use the card."); });
+  }
+  function stopRec(){ clearTimeout(autoStop); if(rec&&rec.state!=="inactive"){ rec.stop(); } $("vbMic").classList.remove("rec"); vbSay("Working on it…"); }
+
+  function toB64(blob){ return new Promise(function(res,rej){ var r=new FileReader(); r.onloadend=function(){ res(String(r.result).split(",")[1]||""); }; r.onerror=rej; r.readAsDataURL(blob); }); }
+
+  function send(blob){
+    toB64(blob).then(function(b64){
+      return fetch("/api/moment/voice",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({audio:b64,tzOffsetMinutes:TZ,pending:S.pendingVoice?"moment":null,pickup:S.pickup,dest:S.dest})});
+    }).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});}).then(function(x){
+      if(!x.ok){ vbSay(x.j.message||"Voice isn't available right now."); return; }
+      var j=x.j; vbSay(j.speech||"");
+      if(j.transcript) $("vbSub").textContent="You said: "+j.transcript;
+      if(j.audio){ try{ if(audioEl) audioEl.pause(); audioEl=new Audio("data:"+(j.audioMime||"audio/mpeg")+";base64,"+j.audio); audioEl.play().catch(function(){}); }catch(e){} }
+      var e=j.effect; if(!e) return;
+      if(e.type==="clear"){ S.pendingVoice=false; return; }
+      if(e.type==="book"){ if(!S.plan){ vbSay("Plan the pickup first."); return; } if(!$("rName").value.trim()||!$("rPhone").value.trim()){ vbSay("Add your name and phone on the card, tick the box, then tap Lock fare and book."); $("planOut").scrollIntoView({behavior:"smooth",block:"center"}); return; } if(!$("confirmBox").checked){ vbSay("Tick the confirmation box on the card, then tap Lock fare and book."); return; } doBook(); return; }
+      if(e.type==="fill"){
+        resetPlan(); applyFields(e.fields||{}, "Filled from your voice. Check every field before you book.");
+        if(e.dest&&S.kind!=="flight"){ setDest(e.dest); }
+        else if(e.places&&e.places.length){ var s=$("destSugg"); s.textContent=""; e.places.forEach(function(p){ var b=document.createElement("button"); b.type="button"; b.textContent=p.address; b.addEventListener("click",function(){ setDest(p); s.style.display="none"; }); s.appendChild(b); }); s.style.display="block"; }
+        if(e.plan){ renderPlan(e.plan); S.pendingVoice=true; }
+        $("planCard").scrollIntoView({behavior:"smooth",block:"center"});
+      }
+    }).catch(function(){ vbSay("Couldn't reach voice. Try again."); });
+  }
+  function toggleRec(){ if(rec&&rec.state==="recording") stopRec(); else startRec(); }
+  $("vbMic").addEventListener("click",toggleRec);
+  $("micInline").addEventListener("click",toggleRec);
+
+
+  /* ---------- polish: reveals, progress, nav state, glow, timeline, stepper ---------- */
+  (function(){
+    var io = "IntersectionObserver" in window ? new IntersectionObserver(function(es){ es.forEach(function(e){ if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); } }); },{threshold:.12,rootMargin:"0px 0px -6% 0px"}) : null;
+    Array.prototype.forEach.call(document.querySelectorAll(".rv"),function(el){ if(io) io.observe(el); else el.classList.add("in"); });
+    var bar=$("progress"), links=document.querySelectorAll(".nv[data-sec]");
+    function onScroll(){
+      var h=document.documentElement.scrollHeight-window.innerHeight; bar.style.width=(h>0?Math.min(100,window.scrollY/h*100):0)+"%";
+      var cur=""; Array.prototype.forEach.call(links,function(a){ var sec=$(a.getAttribute("data-sec")); if(sec){ var r=sec.getBoundingClientRect(); if(r.top<window.innerHeight*.4 && r.bottom>window.innerHeight*.4) cur=a.getAttribute("data-sec"); } });
+      Array.prototype.forEach.call(links,function(a){ a.classList.toggle("active",a.getAttribute("data-sec")===cur); });
+    }
+    window.addEventListener("scroll",onScroll,{passive:true}); onScroll();
+    Array.prototype.forEach.call(document.querySelectorAll(".g"),function(g){ g.addEventListener("pointermove",function(e){ var r=g.getBoundingClientRect(); g.style.setProperty("--mx",(e.clientX-r.left)+"px"); g.style.setProperty("--my",(e.clientY-r.top)+"px"); }); });
+
+    /* stepper: 1 moment, 2 pickup, 3 plan, 4 confirm */
+    function stepNow(){
+      var n=1;
+      if(momentIso() && (S.kind==="flight"? $("airport").value : S.dest)) n=2;
+      if(n===2 && S.pickup) n=3;
+      if(S.plan) n=4;
+      Array.prototype.forEach.call($("stepper").children,function(b,i){ b.classList.toggle("on",i<n); });
+    }
+    ["date","time","airport","dest","pickup"].forEach(function(id){ $(id).addEventListener("input",stepNow); $(id).addEventListener("change",stepNow); });
+    setInterval(stepNow,700);
+
+    /* timeline drawn from the real plan times */
+    window.drawTimeline=function(p){
+      var tl=$("tl"); tl.textContent="";
+      var pts=[["Driver moves",p.dispatchAt,false],["Pickup",p.pickupAt,true],["At the door",p.doorAt,false],["Your moment",p.momentAt,true]].map(function(x){ return {k:x[0],t:new Date(x[1]).getTime(),iso:x[1],up:x[2]}; });
+      var a=pts[0].t, b=pts[3].t, span=Math.max(1,b-a);
+      var track=document.createElement("div"); track.className="tl-track"; tl.appendChild(track);
+      var fill=document.createElement("div"); fill.className="tl-fill"; tl.appendChild(fill);
+      pts.forEach(function(pt){
+        var n=document.createElement("div"); n.className="tl-node"+(pt.up?" up":""); n.style.left=((pt.t-a)/span*100)+"%";
+        var dot=document.createElement("b"); var lab=document.createElement("span"); lab.textContent=fmt(pt.iso); var nm=document.createElement("em"); nm.style.fontStyle="normal"; nm.textContent=pt.k;
+        if(pt.up){ n.appendChild(nm); n.appendChild(lab); n.appendChild(dot); } else { n.appendChild(dot); n.appendChild(lab); n.appendChild(nm); }
+        tl.appendChild(n);
+      });
+      requestAnimationFrame(function(){ requestAnimationFrame(function(){ fill.style.width="100%"; Array.prototype.forEach.call(tl.querySelectorAll(".tl-node"),function(n){ n.classList.add("on"); }); }); });
+    };
+
+    /* ledger band: live dot from the same stream the ledger page uses */
+    window.startLbLive=function(){
+    if(window.EventSource){
+      var es=new EventSource("/api/pqc-ledger/stream");
+      es.addEventListener("hello",function(){ $("lbDot").className="on"; $("lbState").textContent="Live. New signed entries appear on the ledger as rides settle."; });
+      es.onerror=function(){ $("lbDot").className=""; $("lbState").textContent="Reconnecting…"; };
+    } else { $("lbState").textContent="Open the ledger to see signed entries."; }
+    };
+  })();
+
+  /* default date: today */
+  (function(){ var d=new Date(),p=function(n){return String(n).padStart(2,"0");}; $("date").value=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate()); })();
+  setKind("hotel");
+  useGeo();
+
+  /* ledger band: show only when there is something real to show */
+  fetch("/api/pqc-ledger?limit=1").then(function(r){return r.json();}).then(function(d){
+    if(!d||!(d.count>0)) return;
+    var box=$("lbStats");
+    function add(v,k){ var x=document.createElement("div"); x.className="lb-stat"; var b=document.createElement("b"); b.textContent=v; var s=document.createElement("span"); s.textContent=k; x.appendChild(b); x.appendChild(s); box.appendChild(x); }
+    add(Number(d.count).toLocaleString(),"signed ride entries");
+    add("ML-DSA-65","signature algorithm");
+    $("ledger-band").style.display="flex"; window.startLbLive&&window.startLbLive();
+  }).catch(function(){});
+})();
+</script>
+
+<script>
+/* ---------- Google sign-up / sign-in ---------- */
+(function () {
+  var AUTH_KEY = "travonyWebToken";
+  var btn = document.getElementById("navAuth");
+  var toastEl = document.getElementById("authToast");
+  var toastTimer = null;
+  function toast(msg) { if (!toastEl) return; toastEl.textContent = msg; toastEl.classList.add("show"); if (toastTimer) clearTimeout(toastTimer); toastTimer = setTimeout(function () { toastEl.classList.remove("show"); }, 6000); }
+  function getToken() { try { return localStorage.getItem(AUTH_KEY) || ""; } catch (e) { return ""; } }
+  function setToken(t) { try { if (t) localStorage.setItem(AUTH_KEY, t); else localStorage.removeItem(AUTH_KEY); } catch (e) {} }
+  var currentUser = null;
+  function setUi(user) {
+    currentUser = user;
+    if (!btn) return;
+    if (user) { var first = (user.name || "").trim().split(/\s+/)[0] || "You"; btn.textContent = "Hi, " + first; btn.classList.add("authed"); btn.title = "Signed in. Tap to sign out"; }
+    else { btn.textContent = "Sign up"; btn.classList.remove("authed"); btn.title = "Sign up with Google"; }
+  }
+  function startGoogle() { var back = location.origin + location.pathname; location.href = "/api/auth/google/start?role=customer&redirect_uri=" + encodeURIComponent(back); }
+  function loadMe() {
+    var token = getToken();
+    if (!token) { setUi(null); return; }
+    fetch("/api/auth/me", { headers: { Authorization: "Bearer " + token } })
+      .then(function (r) { if (r.status === 401 || r.status === 403) { setToken(""); return null; } if (!r.ok) return null; return r.json(); })
+      .then(function (d) { setUi(d && d.user ? d.user : null); })
+      .catch(function () { setUi(null); });
+  }
+  if (btn) btn.addEventListener("click", function () {
+    if (currentUser) { if (window.confirm("Sign out of Travony on this browser?")) { setToken(""); setUi(null); toast("Signed out."); } }
+    else startGoogle();
+  });
+  var qp = new URLSearchParams(location.search);
+  var gauth = qp.get("gauth");
+  if (gauth) {
+    if (gauth === "success" && qp.get("token")) {
+      setToken(qp.get("token"));
+      toast(qp.get("isNewUser") === "1" ? "Welcome to Travony! Your account is ready." : "Welcome back. You're signed in.");
+    } else if (gauth === "error") { toast(qp.get("message") || "Google sign-in didn't finish. Please try again."); }
+    qp.delete("gauth"); qp.delete("token"); qp.delete("isNewUser"); qp.delete("message");
+    var rest = qp.toString();
+    history.replaceState({}, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+  }
+  loadMe();
+})();
+</script>
+</body>
+</html>

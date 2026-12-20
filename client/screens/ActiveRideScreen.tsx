@@ -306,6 +306,11 @@ export default function ActiveRideScreen() {
     enabled: !!rideId && !!ride?.isShared && ride?.status === "pending",
   });
 
+  // Live GPS sharing to the driver is handled app-wide by
+  // useAutoShareRiderLocation() (mounted once in App.tsx) so it starts the
+  // instant the ride is requested — voice, assistant, or manual booking —
+  // regardless of which screen the rider is on, not only this one.
+
   // Name Your Fare: while the offer is pending, poll driver counter-bids so
   // the rider can accept one or raise their own offer.
   const { data: bidsData, refetch: refetchBids } = useQuery<BidsResponse>({

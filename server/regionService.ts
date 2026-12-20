@@ -1,3 +1,4 @@
+import { cryptoEnabled } from "./featureFlags";
 import { db } from "./db";
 import {
   regions,
@@ -357,7 +358,7 @@ export async function getRegionByCode(code: string): Promise<RegionConfig | null
     platformFeePercent: parseFloat(region.platformFeePercent || "10"),
     minFare: parseFloat(region.minFare || "5"),
     emergencyNumber: region.emergencyNumber || "",
-    supportedPaymentMethods: (region.supportedPaymentMethods || "cash,usdt").split(","),
+    supportedPaymentMethods: (region.supportedPaymentMethods || "cash,usdt").split(",").filter((m: string) => cryptoEnabled() || (m.trim() !== "usdt" && m.trim() !== "hrs")),
     vehicleTypes: vehicles.map(v => ({
       type: v.type,
       localName: v.localName,

@@ -318,7 +318,10 @@ router.post("/api/partner/billing/webhook", async (req: Request, res: Response) 
     const type = event?.type;
     const obj = event?.data?.object || {};
 
-    if (type === "checkout.session.completed") {
+    if (type === "checkout.session.completed" && obj?.metadata?.kind === "voucher_funding") {
+      const { handleVoucherFundingSession } = await import("./partnerPortal");
+      await handleVoucherFundingSession(obj);
+    } else if (type === "checkout.session.completed") {
       const keyId = obj.client_reference_id || obj.metadata?.keyId;
       const tier = obj.metadata?.tier;
       if (keyId && tier && PLAN_TIERS[tier]) {

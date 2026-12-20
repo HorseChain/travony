@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Travony for AI Agents — MCP Server + Partner API</title>
-  <meta name="description" content="Add Travony to Claude, ChatGPT, or any MCP-compatible AI assistant. Five tools — quote, book, track, cancel — backed by real drivers and server-authoritative fares." />
-  <link rel="canonical" href="https://travony.app/developer" />
+  <meta name="description" content="Add Travony to Claude, ChatGPT, or any MCP-compatible AI assistant. Ten tools — quote, book, schedule, track, verify — backed by real drivers and server-authoritative fares." />
+  <link rel="canonical" href="https://noderoad.net/developer" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <meta property="og:title" content="Travony for AI Agents — MCP + REST" />
   <meta property="og:description" content="Your AI assistant can book real rides. Plug Travony into Claude, ChatGPT, or any MCP client in two lines of config." />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://travony.app/developer" />
-  <meta property="og:image" content="https://travony.app/icons/icon-192.png" />
+  <meta property="og:url" content="https://noderoad.net/developer" />
+  <meta property="og:image" content="https://noderoad.net/icons/icon-192.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <script type="application/ld+json">
   {
@@ -20,9 +20,9 @@
     "name": "Travony Agent Gateway",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Any",
-    "url": "https://travony.app/developer",
+    "url": "https://noderoad.net/developer",
     "description": "MCP server and REST API for AI agents to quote and book real rides across the Gulf region.",
-    "provider": { "@type": "Organization", "name": "Travony", "url": "https://travony.app/" }
+    "provider": { "@type": "Organization", "name": "Travony", "url": "https://noderoad.net/" }
   }
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -352,7 +352,7 @@
 <div class="hero">
   <div class="hero-eyebrow">
     <span class="dot"></span>
-    MCP Server live at POST /mcp
+    MCP Server live at POST /api/mcp
   </div>
   <h1>Your AI agent can book <span>real rides</span></h1>
   <p>
@@ -370,10 +370,10 @@
 <!-- MCP TOOLS -->
 <section id="tools">
   <div class="section-label">MCP Tools</div>
-  <div class="section-title">Five tools, quote to receipt</div>
+  <div class="section-title">Ten tools, quote to receipt</div>
   <div class="section-desc">
-    Every tool is available over the MCP streamable HTTP endpoint (<code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">POST /mcp</code>)
-    and the REST partner API — same API key, same behaviour.
+    Every tool is available over the MCP streamable HTTP endpoint (<code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">POST /api/mcp</code>, also served at <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">/mcp</code>; plugin manifest at <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">/.well-known/ai-plugin.json</code>)
+    with the same API key. The first five are also on the REST partner API; the five new tools are MCP tools. No tool accepts a money field: every fare is computed on the server.
   </div>
 
   <div class="tools-grid">
@@ -403,6 +403,21 @@
       <p class="tool-desc">
         Compute live engine-calculated fares for a specific pickup→dropoff route across every available service type.
         No booking is created. Returns distance, currency, and per-type fares cheapest-first.
+      </p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(239,68,68,.12)">👁</div>
+        <div>
+          <div class="tool-name">live_now &amp; live_look</div>
+          <span class="tool-scope">live:read</span>
+        </div>
+      </div>
+      <p class="tool-desc">
+        Live eyes for your AI. <code style="font-family:'JetBrains Mono',monospace;font-size:12px">live_now</code> lists public Travony broadcasts streaming right now (by city),
+        and <code style="font-family:'JetBrains Mono',monospace;font-size:12px">live_look</code> returns the latest still frame from one, so an assistant can see a street as it is at this moment.
+        Only public broadcasts, city-level location, no driver identity. The list is empty when nobody is live.
       </p>
     </div>
 
@@ -447,6 +462,61 @@
         Cancel a pending, accepted, or arriving ride booked under this key.
         Once the driver has started the trip the ride cannot be cancelled via API.
       </p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(59,130,246,.12)">✍</div>
+        <div>
+          <div class="tool-name">quote_verified_ride</div>
+          <span class="tool-scope">pricing:read</span>
+        </div>
+      </div>
+      <p class="tool-desc">Same live fares as <code>get_quote</code>, plus an Ed25519 signature over the numbers (valid 10 minutes). It is a signed record of what the pricing engine said, not a price lock: booking re-derives the fare on the server.</p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(245,158,11,.12)">⏰</div>
+        <div>
+          <div class="tool-name">schedule_arrival_moment</div>
+          <span class="tool-scope">arrivals:write</span>
+        </div>
+      </div>
+      <p class="tool-desc">Schedule a ride so the rider <em>arrives</em> by a given time (airport, class, meeting). A driver is dispatched ahead of time. Idempotent. Arrival must be 20 minutes to 7 days away; scheduled spend counts toward the daily cap. Returns <code>FEATURE_OFF</code> if the on-time arrivals engine is switched off on the server.</p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(16,185,129,.12)">🛣</div>
+        <div>
+          <div class="tool-name">book_corridor_seat</div>
+          <span class="tool-scope">corridors:book</span>
+        </div>
+      </div>
+      <p class="tool-desc">Book a seat on a fixed-fare corridor. The fare is locked, riders who share get a rebate automatically, and a funded sponsor voucher applies if one exists. Idempotent.</p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(139,92,246,.12)">📡</div>
+        <div>
+          <div class="tool-name">track_live_ride</div>
+          <span class="tool-scope">rides:read</span>
+        </div>
+      </div>
+      <p class="tool-desc">Live status, driver position, straight-line ETA and a public tracking link for a ride booked with your key.</p>
+    </div>
+
+    <div class="tool-card">
+      <div class="tool-header">
+        <div class="tool-icon" style="background:rgba(239,68,68,.12)">🔏</div>
+        <div>
+          <div class="tool-name">verify_pqc_receipt</div>
+          <span class="tool-scope">receipts:verify</span>
+        </div>
+      </div>
+      <p class="tool-desc">Check a Proof-of-Trip ledger receipt: hash, ML-DSA-65 signature, signing key and chain position. Pass <code>rideId</code> or a full receipt.</p>
     </div>
 
   </div>
@@ -515,7 +585,7 @@
       <span class="key">"fare"</span>:        <span class="str">"42.00"</span>,
       <span class="key">"currency"</span>:    <span class="str">"AED"</span>,
       <span class="key">"pickupOtp"</span>:   <span class="str">"7391"</span>,
-      <span class="key">"trackingUrl"</span>: <span class="str">"https://travony.app/live/r_8c3f1d2e"</span>,
+      <span class="key">"trackingUrl"</span>: <span class="str">"https://noderoad.net/live/r_8c3f1d2e"</span>,
       <span class="key">"driver"</span>:      <span class="kw">null</span>  <span class="cmt">// fills in when accepted</span>
     }
   }
@@ -524,6 +594,54 @@
 <span class="cmt">// Retry with the same idempotencyKey
 // → returns the original booking (no duplicate)</span></pre>
     </div>
+  </div>
+</section>
+
+<!-- PARTNERS, VOUCHERS, HUBS + EXAMPLES -->
+<section id="partners">
+  <div class="section-label">Earn &amp; Embed</div>
+  <div class="section-title">Partner portal, vouchers and hub links</div>
+  <div class="section-desc">
+    Sign up at <a href="/partners">/partners</a> with your phone, generate an API key, see usage, and watch your commission balance.
+    You earn <b>5% of the fare on every completed ride</b> booked with your key (the 90/5/5 split). Cancelled rides earn nothing, and commission is never typed in by anyone: it is read from the settlement ledger.
+    Payouts go through Stripe Connect once your payout account is confirmed. Until then your balance shows as accruing.
+  </div>
+  <div class="code-pair">
+    <div class="code-section">
+      <div class="code-header"><span class="code-label">schedule_arrival_moment — arguments</span><button class="copy-btn" onclick="copyCode(this,'ex-arrival')">Copy</button></div>
+<pre id="ex-arrival">{ "name": "schedule_arrival_moment",
+  "arguments": {
+    "pickup":      { "lat": 25.2048, "lng": 55.2708, "address": "Downtown Dubai" },
+    "destination": { "lat": 25.2532, "lng": 55.3657, "address": "DXB Terminal 3" },
+    "arriveAtUtc": "2026-12-21T08:30:00Z",
+    "riderPhone":  "+971501234567",
+    "category":    "airport",
+    "idempotencyKey": "trip-4471-arrival"
+  } }</pre>
+    </div>
+    <div class="code-section">
+      <div class="code-header"><span class="code-label">quote_verified_ride + book_corridor_seat</span><button class="copy-btn" onclick="copyCode(this,'ex-corr')">Copy</button></div>
+<pre id="ex-corr">{ "name": "quote_verified_ride",
+  "arguments": { "pickup": { "lat": 25.2048, "lng": 55.2708 },
+                 "dropoff": { "lat": 25.2532, "lng": 55.3657 } } }
+
+{ "name": "book_corridor_seat",
+  "arguments": { "corridorId": "&lt;id from GET /api/corridors&gt;",
+                 "direction": "ab",
+                 "riderPhone": "+971501234567",
+                 "idempotencyKey": "seat-4471" } }
+
+{ "name": "track_live_ride",     "arguments": { "rideId": "&lt;rideId&gt;" } }
+{ "name": "verify_pqc_receipt",  "arguments": { "rideId": "&lt;rideId&gt;" } }</pre>
+    </div>
+  </div>
+  <div class="section-desc" style="margin-top:24px">
+    <b>Prepaid vouchers (optional).</b> Fund a pool for a corridor and riders get a fixed discount paid <em>only</em> from your pool.
+    You are charged the discount plus 5%, and only when a ride completes. A cancelled ride releases the hold. A pool earns no return.<br><br>
+    <b>Hub links.</b> At <a href="/hub-partner">/hub-partner</a> an organisation enters an address and gets
+    <code>noderoad.net/hub/&lt;slug&gt;</code> and a printable QR standee. Guests book with no install. An optional corporate subsidy is paid from a pool
+    (one subsidised ride per guest per 24 hours). Every completed hub ride has a signed Proof-of-Trip receipt you can download as CSV; check any receipt with
+    <code>POST /api/hub-receipts/verify</code>.
   </div>
 </section>
 
@@ -548,8 +666,8 @@
       <div class="step-num">2</div>
       <h3>Add to MCP config</h3>
       <p>
-        Point your MCP client at <code>https://travony.app/mcp</code> and
-        pass your key in the header. The server advertises all five tools automatically via <code>tools/list</code>.
+        Point your MCP client at <code>https://noderoad.net/mcp</code> and
+        pass your key in the header. The server advertises all ten tools automatically via <code>tools/list</code>.
       </p>
     </div>
 
@@ -574,7 +692,7 @@
 <pre id="mcp-cfg">{
   <span class="key">"mcpServers"</span>: {
     <span class="key">"travony"</span>: {
-      <span class="key">"url"</span>:     <span class="str">"https://travony.app/mcp"</span>,
+      <span class="key">"url"</span>:     <span class="str">"https://noderoad.net/mcp"</span>,
       <span class="key">"headers"</span>: {
         <span class="key">"Authorization"</span>: <span class="str">"Bearer tvny_live_xxxx"</span>,
         <span class="key">"X-Agent-Id"</span>:    <span class="str">"my-assistant"</span>
@@ -644,6 +762,7 @@
         <label class="kp-scope-row"><input type="checkbox" value="pricing:read" checked /> <span>pricing:read</span> <small>quote fares</small></label>
         <label class="kp-scope-row"><input type="checkbox" value="rides:read" />  <span>rides:read</span>  <small>track rides</small></label>
         <label class="kp-scope-row"><input type="checkbox" value="rides:write" checked /> <span>rides:write</span> <small>book &amp; cancel</small></label>
+        <label class="kp-scope-row"><input type="checkbox" value="live:read" />  <span>live:read</span>  <small>see live broadcasts</small></label>
         <label class="kp-scope-row"><input type="checkbox" value="fleet:read" />  <span>fleet:read</span>  <small>read vehicles</small></label>
         <label class="kp-scope-row"><input type="checkbox" value="fleet:write" /> <span>fleet:write</span> <small>onboard vehicles</small></label>
       </div>
@@ -714,7 +833,7 @@
   <div class="section-title">Same tools, pure HTTP</div>
   <div class="section-desc">
     Prefer REST over MCP? Use <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">/api/partner/v1/agent/*</code>
-    with your API key. All five tools map 1:1 to REST endpoints. Bookings carry the same
+    with your API key. The five core tools map 1:1 to REST endpoints (the five newer tools are MCP-only). Bookings carry the same
     <code style="font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--code-bg);padding:2px 6px;border-radius:4px">Idempotency-Key</code> header, and the response shape is identical.
   </div>
 
@@ -827,6 +946,7 @@
         <tr><td>pricing:read</td><td>list_service_types, get_quote — no booking</td><td>Fare widgets, chatbot pre-checks</td></tr>
         <tr><td>rides:read</td><td>get_ride_status — read any ride under this key</td><td>Status polling, analytics</td></tr>
         <tr><td>rides:write</td><td>book_ride, cancel_ride</td><td>AI agents, booking integrations</td></tr>
+        <tr><td>live:read</td><td>live_now, live_look — see public broadcasts live now and the latest frame</td><td>AI assistants answering "what is it like there right now"</td></tr>
         <tr><td>fleet:read</td><td>List and read vehicles onboarded under this key</td><td>Fleet operators, EV brands</td></tr>
         <tr><td>fleet:write</td><td>Onboard cars under this key</td><td>Fleet management systems</td></tr>
         <tr><td>hubs:read</td><td>EV charging hub network — locations, port status</td><td>EV operators, charging apps</td></tr>

@@ -213,7 +213,8 @@ export async function calculateOptimalPrice(
   dropoffLat: number,
   dropoffLng: number,
   vehicleType: string = "economy",
-  regionCode: string = "AE"
+  regionCode: string = "AE",
+  opts: { flat?: boolean } = {}
 ): Promise<PriceBreakdown> {
   const distance = calculateDistance(pickupLat, pickupLng, dropoffLat, dropoffLng);
   const estimatedMinutes = Math.round(distance * 3 + 5);
@@ -253,11 +254,15 @@ export async function calculateOptimalPrice(
   const distanceCharge = distance * perKmRate;
   const timeCharge = estimatedMinutes * perMinuteRate;
 
-  const demandData = await getDemandData(pickupLat, pickupLng);
-  const demandInfo = getDemandMultiplier(demandData.demandRatio);
-  
-  const timeOfDayInfo = getTimeOfDayMultiplier();
-  const trafficInfo = getTrafficMultiplier(distance);
+  // flat = no dynamic multipliers at all. Used for Verified Arrivals, whose
+  // fare is locked before dispatch and never carries demand, time-of-day or
+  // traffic pricing.
+  const noMultiplier = { multiplier: 1, reason: "" };
+  const demandData = opts.flat ? null : await getDemandData(pickupLat, pickupLng);
+  const demandInfo = demandData ? getDemandMultiplier(demandData.demandRatio) : noMultiplier;
+
+  const timeOfDayInfo = opts.flat ? noMultiplier : getTimeOfDayMultiplier();
+  const trafficInfo = opts.flat ? noMultiplier : getTrafficMultiplier(distance);
 
   const priceExplanation: string[] = [];
   

@@ -20,6 +20,7 @@
  * - Confirmation detection is deterministic (multilingual word lists), never
  *   an LLM judgment, so "yes" cannot be hallucinated into a booking.
  */
+import { saveTurn } from "./assistantConversations";
 import { Router } from "express";
 import { Router as RouterType } from "express";
 import {
@@ -153,13 +154,13 @@ function speechFactsForCard(card: any): string {
   }
 }
 
-async function speakInRiderLanguage(englishSpeech: string, languageSample: string): Promise<string> {
+export async function speakInRiderLanguage(englishSpeech: string, languageSample: string): Promise<string> {
   const speech = englishSpeech.trim().slice(0, 600);
   if (!speech) return "";
   return translateKeepingDigits(speech, languageSample);
 }
 
-async function synthesize(speech: string): Promise<string | null> {
+export async function synthesize(speech: string): Promise<string | null> {
   if (!speech) return null;
   try {
     const buf = await textToSpeech(speech, "alloy", "mp3");
@@ -178,7 +179,7 @@ const MAX_AUDIO_BYTES = 6 * 1024 * 1024; // ~6MB decoded; far above a 60s clip
 // Reject oversize payloads on the base64 STRING, before allocating the buffer.
 const MAX_AUDIO_B64_CHARS = Math.ceil((MAX_AUDIO_BYTES * 4) / 3) + 16;
 
-async function transcribeBase64(audioB64: string): Promise<{ transcript: string; sttMs: number }> {
+export async function transcribeBase64(audioB64: string): Promise<{ transcript: string; sttMs: number }> {
   const t0 = Date.now();
   if (audioB64.length > MAX_AUDIO_B64_CHARS) throw Object.assign(new Error("Audio too large"), { status: 413 });
   const raw = Buffer.from(audioB64, "base64");
@@ -189,7 +190,7 @@ async function transcribeBase64(audioB64: string): Promise<{ transcript: string;
   return { transcript: (text || "").trim().slice(0, 500), sttMs: Date.now() - t0 };
 }
 
-const DIDNT_CATCH =
+export const DIDNT_CATCH =
   "Sorry, I didn't catch that — try again a little closer to the microphone.";
 
 /**
@@ -198,7 +199,7 @@ const DIDNT_CATCH =
  * punctuation for the executor; keep the raw transcript for display and as
  * the language sample.
  */
-function toTurnText(transcript: string): string {
+export function toTurnText(transcript: string): string {
   return transcript.replace(/[.!?؟।。…]+$/g, "").trim();
 }
 
@@ -257,6 +258,9 @@ voiceRouter.post("/api/voice/turn", async (req: any, res) => {
     const finish = async (payload: {
       reply: string;
       card?: any;
+      cards?: any[];
+      followUps?: any[];
+      conversationId?: string | null;
       intent?: string;
       action?: any;
       pending?: any;
@@ -281,6 +285,9 @@ voiceRouter.post("/api/voice/turn", async (req: any, res) => {
         reply: payload.reply,
         speech,
         card: payload.card ?? null,
+        cards: payload.cards ?? (payload.card ? [payload.card] : []),
+        followUps: payload.followUps ?? [],
+        conversationId: payload.conversationId ?? null,
         intent: payload.intent ?? null,
         action: payload.action ?? null,
         pending: payload.pending ?? null,
@@ -355,9 +362,26 @@ voiceRouter.post("/api/voice/turn", async (req: any, res) => {
       tzOffset: parseIntParam(req.body.tzOffset),
     });
 
+    // Spoken turns join the same saved chat as typed ones.
+    let conversationId: string | null = null;
+    try {
+      conversationId = await saveTurn(
+        userId,
+        typeof req.body.conversationId === "string" ? req.body.conversationId : null,
+        toTurnText(transcript),
+        result.reply,
+        result.cards
+      );
+    } catch (err) {
+      console.error("[voice] saving conversation failed:", err);
+    }
+
     return finish({
       reply: result.reply,
       card: result.card,
+      cards: result.cards,
+      followUps: result.followUps,
+      conversationId,
       intent: result.intent,
       facts: speechFactsForCard(result.card),
       pending: result.card?.type === "booking" ? { type: "booking" } : null,
@@ -410,10 +434,10 @@ function windowExhausted(key: string, limit: number): boolean {
 // (so one flooding IP cannot burn the global budget for everyone).
 const GLOBAL_KEY = "global:ridelink";
 const GLOBAL_LIMIT = 120;
-const allowVoiceIp = (ip: string) => bumpWindow(`ip:${ip}`, 10);
+export const allowVoiceIp = (ip: string) => bumpWindow(`ip:${ip}`, 10);
 const allowVoiceUser = (userId: string) => bumpWindow(`user:${userId}`, 20);
-const voiceGlobalExhausted = () => windowExhausted(GLOBAL_KEY, GLOBAL_LIMIT);
-const bumpVoiceGlobal = () => bumpWindow(GLOBAL_KEY, GLOBAL_LIMIT);
+export const voiceGlobalExhausted = () => windowExhausted(GLOBAL_KEY, GLOBAL_LIMIT);
+export const bumpVoiceGlobal = () => bumpWindow(GLOBAL_KEY, GLOBAL_LIMIT);
 
 /** Deterministic route extraction first; LLM only extracts PHRASES (no numbers). */
 async function parseRoutePhrases(

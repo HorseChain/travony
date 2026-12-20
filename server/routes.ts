@@ -131,7 +131,10 @@ import * as ghostRideService from "./ghostRideService";
 import { openClawRouter } from "./hubRoutes";
 import { coffeeRouter } from "./coffeeRoutes";
 import { assistantRouter } from "./assistantRoutes";
+import { conversationsRouter } from "./assistantConversations";
+import { guestAssistantRouter } from "./assistantGuest";
 import { scheduledArrivalsRouter, startScheduledArrivalsEngine } from "./scheduledArrivals";
+import { momentRouter } from "./momentPlanner";
 import { nameYourFareRouter, computeNamedFareBounds, clampToBounds, closeOpenBidsForRide, isOfferExpired, OFFER_WINDOW_MS } from "./nameYourFare";
 import { recordRideEvent } from "./rideEventService";
 import { fleetDashboardRouter } from "./fleetDashboardRoutes";
@@ -155,6 +158,12 @@ import { streamShareRouter } from "./streamShareRoutes";
 import { streamAdRouter } from "./streamAdRoutes";
 import { agentRouter } from "./agentRoutes";
 import { goLiveRequestRouter } from "./goLiveRequestRoutes";
+import { rideLedgerRouter } from "./rideLedger";
+import { settleRide, startSettlementEngine } from "./settlement";
+import { pqcLedgerRouter } from "./pqcLedger";
+import { ledgerAnchorRouter, startLedgerAnchor } from "./ledgerAnchor";
+import { initPqc } from "./pqcSigner";
+import { serverFeatureEnabled, cryptoEnabled } from "./featureFlags";
 import { notificationRouter } from "./notificationRoutes";
 import { startAutopilotEngine } from "./autopilot";
 import { demandForecastRouter, startDemandForecastEngine } from "./demandForecast";
@@ -645,8 +654,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // OTP verified - clean up
       otpStore.delete(phone);
 
-      // Check if user exists with this phone
-      const existingUser = await storage.getUserByPhone(phone);
+      // Check if user exists with this phone. Matches every stored spelling
+      // (+971…, 971…, spaced) so a rider who booked as a guest on the web, WhatsApp
+      // or Telegram signs in to the SAME account and sees the same rides/receipts.
+      const { findUserByPhone } = await import("./bookingBrain");
+      const existingUser = await findUserByPhone(phone);
       
       if (existingUser) {
         // Existing user - create session and log them in
@@ -903,7 +915,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!ride) {
         return res.status(404).json({ message: "Ride not found" });
       }
-      res.json(ride);
+      // Corridor / arrival-deadline terms and the payout locked at booking.
+      const { driverRideTerms } = await import("./corridors");
+      res.json({ ...ride, ...driverRideTerms(ride) });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -977,6 +991,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
       
+      if ((paymentMethod === "usdt" || paymentMethod === "hrs") && !cryptoEnabled()) {
+        return res.status(400).json({
+          code: "CRYPTO_DISABLED",
+          message: "Crypto payments are not available. Please pay with cash or your wallet.",
+        });
+      }
+
       if (paymentMethod === "wallet") {
         // Balance is checked below after the final server-authoritative fare
         // has been calculated (including regional pricing, pooling, or a
@@ -990,7 +1011,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } else {
         return res.status(400).json({
           code: "INVALID_PAYMENT_METHOD",
-          message: "Invalid payment method. Please use wallet, USDT, HRS, or cash.",
+          message: cryptoEnabled()
+            ? "Invalid payment method. Please use wallet, USDT, HRS, or cash."
+            : "Invalid payment method. Please use wallet or cash.",
         });
       }
       
@@ -1650,6 +1673,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
           delete allowedUpdates.isShared;
         }
         
+        // Corridor terms, arrival deadline, locked payout and rebate are server-set at
+        // booking/grouping and frozen: no caller (admin included) may rewrite them
+        // through a status update. The locked fare is immutable after dispatch.
+        for (const f of ["corridorId", "corridorName", "corridorGroupId", "arrivalDeadline", "hubType", "lockedDriverPayout", "corridorRebate"]) {
+          delete allowedUpdates[f];
+        }
+        if (existingRide.corridorId) { delete allowedUpdates.estimatedFare; delete allowedUpdates.actualFare; }
+
         // Convert date strings to Date objects for Drizzle timestamp columns
         if (allowedUpdates.completedAt && typeof allowedUpdates.completedAt === 'string') {
           allowedUpdates.completedAt = new Date(allowedUpdates.completedAt);
@@ -1707,6 +1738,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
           allowedUpdates.driverId = driverRecord.id;
           allowedUpdates.acceptedAt = claimed.acceptedAt ?? new Date();
 
+          // Corridor groups ride together: close the group, freeze the rebate
+          // at the real occupancy and take every pending co-rider for this driver.
+          if (existingRide.corridorGroupId) {
+            const { acceptCorridorGroup } = await import("./corridors");
+            await acceptCorridorGroup(existingRide.id, driverRecord.id).catch((err) =>
+              console.error("[Corridors] group accept error:", err));
+          }
+
           // Driver accepted a named-fare offer at the rider's asking price —
           // close every open counter-bid instantly (losing drivers see
           // "offer closed" on their next poll).
@@ -1752,6 +1791,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Awaited so a co-rider's immediate status read sees the reconciled pool.
         if (existingRide.isShared && existingRide.poolGroupId) {
           await reconcilePoolOnCancel(existingRide).catch(console.error);
+        }
+        if (existingRide.corridorGroupId) {
+          const { reconcileCorridorOnCancel } = await import("./corridors");
+          await reconcileCorridorOnCancel(existingRide).catch(console.error);
         }
         const acceptedAt = existingRide.acceptedAt ? new Date(existingRide.acceptedAt) : null;
         const minutesAfterAccept = acceptedAt 
@@ -1822,234 +1865,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         logRideCompletedEvent(ride).catch(() => {});
 
-        const fare = parseFloat(ride.actualFare || ride.estimatedFare || "0");
-        const user = await storage.getUser(ride.customerId);
-        
-        if (user && ride.driverId && fare > 0) {
-          let paymentStatus = "completed";
-          let paymentMethod = (ride as any).paymentMethod || "cash";
-          
-          // Per-region platform fee: budget markets (e.g. Bangladesh) take a
-          // smaller cut so drivers keep more of each fare. Falls back to 10%.
-          const feeRegion = await getRegionByCode(ride.regionCode || "AE").catch(() => null);
-          const feePercent = feeRegion ? feeRegion.platformFeePercent : 10;
-          const feeRate = feePercent / 100;
-          const feePctLabel = feePercent % 1 === 0 ? feePercent.toFixed(0) : feePercent.toFixed(1);
-          const driverShare = fare * (1 - feeRate);
-          const platformFee = fare * feeRate;
-          
-          if (paymentMethod === "wallet") {
-            const balance = parseFloat(user.walletBalance || "0");
-            if (balance >= fare) {
-              await storage.updateUserWalletBalance(ride.customerId, -fare);
-              await storage.createWalletTransaction({
-                id: uuidv4(),
-                userId: ride.customerId,
-                rideId: ride.id,
-                type: "ride_payment",
-                amount: (-fare).toFixed(2),
-                status: "completed",
-                description: `Payment for ride to ${ride.dropoffAddress}`,
-                completedAt: new Date(),
-              });
-              
-              // Earnings credit the VEHICLE wallet (the economic actor). Legacy
-              // rides with no vehicle fall back to the driver wallet.
-              if (ride.vehicleId) {
-                await storage.updateVehicleWalletBalance(ride.vehicleId, driverShare);
-              } else {
-                await storage.updateDriverWalletBalance(ride.driverId, driverShare);
-              }
-              await storage.createWalletTransaction({
-                id: uuidv4(),
-                driverId: ride.driverId,
-                vehicleId: ride.vehicleId || undefined,
-                rideId: ride.id,
-                type: "ride_payment",
-                amount: driverShare.toFixed(2),
-                status: "completed",
-                description: `Earnings from ride (wallet payment)`,
-                completedAt: new Date(),
-              });
-            } else {
-              paymentStatus = "pending";
-            }
-          } else if (paymentMethod === "usdt") {
-            if (ride.vehicleId) {
-              await storage.updateVehicleWalletBalance(ride.vehicleId, driverShare);
-            } else {
-              await storage.updateDriverWalletBalance(ride.driverId, driverShare);
-            }
-            await storage.createWalletTransaction({
-              id: uuidv4(),
-              driverId: ride.driverId,
-              vehicleId: ride.vehicleId || undefined,
-              rideId: ride.id,
-              type: "ride_payment",
-              amount: driverShare.toFixed(2),
-              status: "completed",
-              description: `Earnings from ride (USDT payment)`,
-              completedAt: new Date(),
-            });
-          } else if (paymentMethod === "hrs") {
-            // HRS (HorseChain token) — credit driver wallet, then attempt
-            // real on-chain payout to driver's linked Ethereum wallet.
-            if (ride.vehicleId) {
-              await storage.updateVehicleWalletBalance(ride.vehicleId, driverShare);
-            } else {
-              await storage.updateDriverWalletBalance(ride.driverId, driverShare);
-            }
-            // Attempt on-chain HRS transfer to driver's linked ETH wallet
-            let hrsPayoutNote = "HRS token payment for ride (pending on-chain transfer)";
-            try {
-              const driverRecord = await storage.getDriver(ride.driverId);
-              const driverUser = driverRecord?.userId ? await storage.getUser(driverRecord.userId) : null;
-              const driverEthAddress = driverUser ? (driverUser as any).ethWalletAddress : null;
-              if (driverEthAddress && getPlatformAddress()) {
-                const payout = await sendHrsPayout(driverEthAddress, driverShare);
-                if (payout.success) {
-                  hrsPayoutNote = `HRS token payout sent on-chain — tx: ${payout.txHash}`;
-                  console.log(`HRS: Payout to driver ${ride.driverId}: ${driverShare} HRS → ${driverEthAddress} | ${payout.explorerUrl}`);
-                } else {
-                  console.warn(`HRS: On-chain payout failed for driver ${ride.driverId}: ${payout.message}`);
-                  hrsPayoutNote = `HRS token payment (on-chain payout failed: ${payout.message})`;
-                }
-              }
-            } catch (hrsErr: any) {
-              console.warn("HRS: Payout error:", hrsErr.message);
-            }
-            await storage.createWalletTransaction({
-              id: uuidv4(),
-              driverId: ride.driverId,
-              vehicleId: ride.vehicleId || undefined,
-              rideId: ride.id,
-              type: "ride_payment",
-              amount: driverShare.toFixed(2),
-              status: "completed",
-              description: hrsPayoutNote,
-              completedAt: new Date(),
-            });
-          } else {
-            // Cash: driver collected the full fare, so the platform fee is
-            // debited from the vehicle wallet (fallback to driver wallet).
-            if (ride.vehicleId) {
-              await storage.updateVehicleWalletBalance(ride.vehicleId, -platformFee);
-            } else {
-              await storage.updateDriverWalletBalance(ride.driverId, -platformFee);
-            }
-            await storage.createWalletTransaction({
-              id: uuidv4(),
-              driverId: ride.driverId,
-              vehicleId: ride.vehicleId || undefined,
-              rideId: ride.id,
-              type: "platform_fee",
-              amount: (-platformFee).toFixed(2),
-              status: "completed",
-              description: `Platform fee deducted (cash ride - driver collected full fare)`,
-              completedAt: new Date(),
-            });
+        // All money movement, the stored split, and the signed ledger entry
+        // happen inside the settlement engine: one atomic, idempotent step per
+        // ride (a duplicate or concurrent completion is a no-op). If it fails,
+        // the ride stays completed and the reconciler retries — the driver's
+        // request must not fail because of a settlement hiccup.
+        try {
+          const settled = await settleRide(ride.id, { source: "patch" });
+          if (settled.status === "skipped" && settled.reason !== "free_ride") {
+            console.warn(`[Settlement] ride ${ride.id} skipped: ${settled.reason}`);
           }
-
-          if (paymentStatus === "completed") {
-            await storage.createWalletTransaction({
-              id: uuidv4(),
-              rideId: ride.id,
-              type: "platform_fee",
-              amount: platformFee.toFixed(2),
-              status: "completed",
-              description: `Platform service fee (${feePctLabel}%) - ${paymentMethod} ride`,
-              completedAt: new Date(),
-            });
-
-            await walletService.recordPlatformLedger({
-              type: "platform_fee_income",
-              amount: platformFee,
-              rideId: ride.id,
-              driverId: ride.driverId,
-              description: `${feePctLabel}% service fee from ${paymentMethod} ride ${ride.id.substring(0, 8)}`,
-              currency: ride.currency || "AED",
-            });
-
-            const driver = await storage.getDriver(ride.driverId);
-            if (driver) {
-              const currentEarnings = parseFloat(driver.totalEarnings || "0");
-              await storage.updateDriver(ride.driverId, {
-                totalEarnings: (currentEarnings + driverShare).toFixed(2),
-                totalTrips: (driver.totalTrips || 0) + 1,
-              });
-            }
-
-            // The vehicle is the economic actor: track its lifetime yield/trips.
-            if (ride.vehicleId) {
-              await storage.creditVehicleEarnings(ride.vehicleId, driverShare);
-            }
-
-            try {
-              const blockchainResult = await recordRideToBlockchain({
-                rideId: ride.id,
-                customerId: ride.customerId,
-                driverId: ride.driverId,
-                pickupAddress: ride.pickupAddress,
-                dropoffAddress: ride.dropoffAddress,
-                fare,
-                platformFee,
-                driverShare,
-                timestamp: new Date(),
-              });
-
-              if (blockchainResult.transactionHash) {
-                await storage.updateRide(ride.id, {
-                  blockchainTxHash: blockchainResult.transactionHash,
-                });
-              }
-            } catch (blockchainError: any) {
-              console.log("Blockchain recording (optional):", blockchainError.message);
-            }
-
-            // Email a receipt to the rider and an earnings summary to the driver.
-            // Re-fetches the ride so the on-chain tx hash (if any) is included, and
-            // skips placeholder/synthetic addresses (e.g. Telegram-only riders).
-            sendRideCompletionEmails(ride.id).catch(console.error);
-
-            try {
-              await createRideInvoices(ride.id);
-              sendRideInvoiceEmails(ride.id).catch((err) =>
-                console.error("[Email] ride invoice notify error:", err),
-              );
-            } catch (invoiceError: any) {
-              console.log("Invoice generation error:", invoiceError.message);
-            }
-          }
-
-          await storage.createPayment({
-            id: uuidv4(),
-            rideId: ride.id,
-            userId: ride.customerId,
-            amount: fare.toFixed(2),
-            method: paymentMethod,
-            status: paymentStatus,
-          });
-
-          // Car Ladder: idempotent per-ride accrual (UNIQUE ride_id inside).
-          // Fires only here — on the authorized, persisted completed transition.
-          accrueLadderForRide(ride, driverShare).catch((err) =>
-            console.error("[CarLadder] accrual hook error:", err),
-          );
-
-          // Travony Rewards: referral qualification on first completed ride.
-          // Idempotent inside (referral_qualified flag + unique ledger refs).
-          qualifyReferralsForRide(ride).catch((err) =>
-            console.error("[Rewards] referral qualification hook error:", err),
-          );
-
-          // Travony TV watch-to-earn: redeem TV credit as ride credit (wallet
-          // top-up), capped at a share of the fare. Fires only inside this
-          // authorized, persisted completed-transition gate; fare > 0 only,
-          // so free prayer rides never redeem.
-          redeemTvCreditsForRide(ride, fare).catch((err) =>
-            console.error("[tv] credit redemption hook error:", err),
-          );
+        } catch (settleErr: any) {
+          console.error(`[Settlement] ride ${ride.id} settlement failed (reconciler will retry):`, settleErr?.message || settleErr);
         }
+
+        // Dedicated-driver contracts: count this real completed ride toward
+        // the driver's open contract, if any (fire-and-forget; never blocks
+        // completion or payout).
+        import("./driverContracts")
+          .then((m) => m.attachCompletedRideIfContracted(ride.driverId, ride.id))
+          .catch((err) => console.error("[DriverContracts] attach failed:", err?.message || err));
       }
 
       if (req.body.status && req.body.status !== existingRide.status) {
@@ -2376,6 +2211,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
         })(),
         updatedAt: new Date().toISOString(),
       });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Rider's live device GPS while waiting for pickup. Lets the driver navigate
+  // to exactly where the rider is standing right now, replacing the "call/text
+  // to ask where you are" step with a direct, continuously-updating point sent
+  // by the rider's own phone. Only the ride's own rider may post to it, and
+  // only before the trip actually starts — once a driver and rider are moving
+  // together, this signal has no further purpose.
+  const RIDER_LIVE_LOCATION_STATUSES = ["pending", "accepted", "arriving"];
+  app.post("/api/rides/:id/rider-location", requireAuth, async (req: any, res) => {
+    try {
+      const { lat, lng } = req.body;
+      if (typeof lat !== "number" || typeof lng !== "number" || Number.isNaN(lat) || Number.isNaN(lng)) {
+        return res.status(400).json({ message: "lat and lng must be numbers" });
+      }
+      const ride = await storage.getRide(req.params.id);
+      if (!ride) return res.status(404).json({ message: "Ride not found" });
+      if (ride.customerId !== req.userId) {
+        return res.status(403).json({ message: "Not your ride" });
+      }
+      if (!RIDER_LIVE_LOCATION_STATUSES.includes(ride.status)) {
+        // Not an error — the rider app may still be sending one last update
+        // right as the trip starts; just stop being authoritative silently.
+        return res.json({ ok: true, accepted: false });
+      }
+      await storage.updateRide(ride.id, {
+        riderLiveLat: lat.toString(),
+        riderLiveLng: lng.toString(),
+        riderLiveUpdatedAt: new Date(),
+      } as any);
+      res.json({ ok: true, accepted: true });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -2973,6 +2842,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.post("/api/blockchain/record-ride", async (req, res) => {
+    if (!cryptoEnabled()) {
+      return res.status(410).json({ message: "On-chain recording is switched off. Completed rides are recorded in the signed ML-DSA-65 ledger." });
+    }
     try {
       const { rideId, customerId, driverId, pickupAddress, dropoffAddress, fare } = req.body;
       
@@ -3381,6 +3253,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.log(`[PENDING-RIDES] Prayer-Pause active for driver ${driver.id} (${prayerPause.prayerLabel}) — ${ridesToShow.length} rides after filter`);
       }
       
+      // Corridor group members collapse into ONE card carrying group pay terms.
+      const { collapseCorridorGroups, driverRideTerms } = await import("./corridors");
+      ridesToShow = (await collapseCorridorGroups(ridesToShow as any)) as any;
+
       // Enrich rides with customer info and PMGTH premium
       const enrichedRides = await Promise.all(ridesToShow.map(async (ride) => {
         let customerName = "Customer";
@@ -3447,6 +3323,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           pmgthPremiumAmount: pmgthInfo?.premiumAmount || 0,
           pmgthPremiumPercent: pmgthInfo?.premiumPercent || 0,
           pmgthDirectionScore: pmgthInfo?.directionScore || 0,
+          // Corridor / arrival-deadline terms and the payout locked at booking.
+          ...driverRideTerms(ride, {
+            groupRiders: (ride as any).groupRiders || undefined,
+            groupDriverPayMinor: (ride as any).groupDriverPayMinor ?? undefined,
+          }),
         };
       }));
       
@@ -4429,6 +4310,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // USDT Crypto Payout for Drivers
   app.post("/api/drivers/:driverId/crypto-payout", requireAuth, async (req: any, res) => {
     try {
+      if (!cryptoEnabled()) {
+        return res.status(503).json({
+          code: "CRYPTO_DISABLED",
+          message: "Crypto payouts are currently off. Please use a bank withdrawal instead.",
+        });
+      }
       const { amount, walletAddress } = req.body;
       const driver = await storage.getDriver(req.params.driverId);
       
@@ -5201,9 +5088,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // NOWPayments Wallet Top-up (Card & USDT)
+  // NOWPayments Wallet Top-up (Card & USDT) — a crypto payment gateway; off
+  // while ENABLE_FEATURES=crypto is unset, same as every other crypto surface.
   app.post("/api/payments/nowpayments/wallet-topup", requireAuth, async (req: any, res) => {
     try {
+      if (!cryptoEnabled()) {
+        return res.status(503).json({ message: "Crypto top-up is currently off. Please use cash or a bank transfer instead." });
+      }
       const { amount, currency = "AED" } = req.body;
       
       if (!amount || amount <= 0) {
@@ -5342,7 +5233,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         { id: "cash", name: "Cash", icon: "cash-outline", available: true, description: "Pay driver directly" },
         { id: "wallet", name: "Wallet", icon: "wallet-outline", available: true, description: "Pay from your wallet balance" },
         { id: "card", name: "Card", icon: "card-outline", available: true, description: "Pay with debit or credit card via NOWPayments" },
-        { id: "usdt", name: "USDT (Crypto)", icon: "logo-usd", available: true, description: "Pay with USDT stablecoin via NOWPayments" },
+        ...(cryptoEnabled() ? [{ id: "usdt", name: "USDT (Crypto)", icon: "logo-usd", available: true, description: "Pay with USDT stablecoin via NOWPayments" }] : []),
       ],
     });
   });
@@ -5417,6 +5308,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Driver USDT withdrawal
   app.post("/api/driver/withdraw-usdt", requireAuth, requireRole("driver"), async (req: any, res) => {
+    if (!cryptoEnabled()) {
+      return res.status(410).json({ message: "USDT withdrawals are not available." });
+    }
     try {
       const { amount } = req.body;
       const driver = await storage.getDriverByUserId(req.userId);
@@ -7126,6 +7020,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.sendFile("support.html", { root: "./server/templates" });
   });
 
+  app.get("/ledger", (req, res) => {
+    res.sendFile("ride-ledger.html", { root: "./server/templates" });
+  });
+
   app.get("/drive", (req, res) => {
     res.sendFile("drive-with-us.html", { root: "./server/templates" });
   });
@@ -7190,8 +7088,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Travony TV — the always-on public live channel. Zero-install browser page.
-  app.get("/tv", (req, res) => {
+  // It lives at /live; the old /tv links keep working through a permanent redirect.
+  app.get("/live", (req, res) => {
     res.sendFile("tv.html", { root: "./server/templates" });
+  });
+  app.get("/tv", (req, res) => {
+    res.redirect(301, "/live");
   });
 
   app.get("/ontime", (req, res) => {
@@ -7692,6 +7594,51 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("[WhatsApp Webhook] Error:", error);
       res.sendStatus(200);
+    }
+  });
+
+  // Twilio inbound SMS webhook — honors STOP/UNSUBSCRIBE/opt-out replies from
+  // driver-recruitment leads (TCPA/GDPR compliance: the platform must never
+  // text a number again after it opts out). Reuses the WhatsApp webhook's
+  // signature verification since both are plain Twilio-signed form POSTs.
+  // Twilio's own "Advanced Opt-Out" on the number/messaging service may also
+  // auto-reply and suppress delivery at their end; this webhook is the
+  // platform-side guarantee that does not depend on that being configured.
+  const SMS_OPT_OUT_KEYWORDS = new Set([
+    "STOP",
+    "STOPALL",
+    "UNSUBSCRIBE",
+    "OPT-OUT",
+    "OPTOUT",
+    "CANCEL",
+    "END",
+    "QUIT",
+  ]);
+  app.post("/api/webhooks/twilio/sms-status", async (req, res) => {
+    try {
+      const whatsappBot = await import("./whatsappBot");
+      if (!whatsappBot.validateTwilioSignature(req)) {
+        console.warn("[Twilio SMS Webhook] rejected: invalid Twilio signature");
+        return res.sendStatus(403);
+      }
+      const from = String(req.body?.From || "");
+      // Twilio's inbound-SMS field is `Body`; match the whole trimmed message
+      // (Twilio's own opt-out keyword matching works the same way) so normal
+      // conversational text containing the word "stop" doesn't false-positive.
+      const body = String(req.body?.Body || "").trim().toUpperCase();
+      if (from && SMS_OPT_OUT_KEYWORDS.has(body)) {
+        const { markLeadOptedOut } = await import("./driverLeadsRoutes");
+        const updated = await markLeadOptedOut(from);
+        console.log(`[Twilio SMS Webhook] opt-out from ${from}: ${updated ? "lead marked opted_out" : "no matching lead"}`);
+      }
+      res.set("Content-Type", "text/xml");
+      res.send(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`);
+    } catch (error: any) {
+      console.error("[Twilio SMS Webhook] Error:", error);
+      // Always 200 an empty TwiML response — Twilio retries on non-2xx, and a
+      // retry storm from a transient DB blip is worse than one missed opt-out.
+      res.set("Content-Type", "text/xml");
+      res.send(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`);
     }
   });
 
@@ -8688,12 +8635,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.use(googleAuthRouter);
   app.use(openClawRouter);
-  app.use(coffeeRouter);
+  if (serverFeatureEnabled("coffee")) app.use(coffeeRouter);
   app.use(assistantRouter);
+  app.use(conversationsRouter);
+  app.use(guestAssistantRouter);
   const { voiceRouter } = await import("./voiceAssistant");
   app.use(voiceRouter);
+  // Read-only/landing endpoints stay mounted (the landing page and the apps
+  // call them); only the background dispatch engine is switchable.
   app.use(scheduledArrivalsRouter);
-  startScheduledArrivalsEngine();
+  app.use(momentRouter);
+  if (serverFeatureEnabled("onTimeArrivals")) startScheduledArrivalsEngine();
   app.use(prayerRidesRouter);
   app.use(networkStatsRouter);
   app.use(socialRouter);
@@ -8706,10 +8658,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(streamHighlightsRouter);
   app.use(tgStreamRouter);
   startAgoraViewerLoop();
-  startPrayerRidesEngine();
-  app.use(nameYourFareRouter);
+  if (serverFeatureEnabled("prayerRides")) startPrayerRidesEngine();
+  if (serverFeatureEnabled("nameYourFare")) app.use(nameYourFareRouter);
   app.use(fleetDashboardRouter);
-  app.use(evRouter);
+  const { corridorRouter } = await import("./corridors");
+  app.use(corridorRouter);
+  if (serverFeatureEnabled("ev")) app.use(evRouter);
   app.use(discoveryRouter);
   app.use(carPersonaRouter);
   app.use(streamShareRouter);
@@ -8730,10 +8684,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   startAgentWebhookWorker();
   const { setupMcpServer } = await import("./mcpServer");
   setupMcpServer(app);
+  // Self-serve partner portal (/partners), organisation hubs (/hub-partner, /hub/<slug>), voucher pools.
+  const { partnerPortalRouter } = await import("./partnerPortal");
+  app.use(partnerPortalRouter);
+  const { partnerHubRouter } = await import("./partnerHubs");
+  app.use(partnerHubRouter);
+  const { driverContractRouter } = await import("./driverContracts");
+  app.use(driverContractRouter);
   app.use(streamAdRouter);
   initDiscovery();
   app.use(agentRouter);
   app.use(goLiveRequestRouter);
+  app.use(rideLedgerRouter);
+  app.use(pqcLedgerRouter);
+  app.use(ledgerAnchorRouter);
+  initPqc().then(() => { startSettlementEngine(); startLedgerAnchor(); });
   app.use(notificationRouter);
   startAutopilotEngine();
   app.use(funnelRouter);

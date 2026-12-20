@@ -104,6 +104,12 @@ export async function initiateRematch(
       priceBreakdown: ride.priceBreakdown,
       platformFee: ride.platformFee,
       driverEarnings: ride.driverEarnings,
+      // Locked terms follow the rider to the replacement ride (no repricing).
+      corridorId: ride.corridorId,
+      corridorName: ride.corridorName,
+      arrivalDeadline: ride.arrivalDeadline,
+      hubType: ride.hubType,
+      lockedDriverPayout: ride.lockedDriverPayout,
     }).returning();
 
     await db.update(rides)

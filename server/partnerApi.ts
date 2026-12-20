@@ -31,6 +31,10 @@ export const PARTNER_SCOPES: ScopeDef[] = [
   { scope: "rides:write", description: "Create rides and flip taxi mode on/off programmatically", audience: "Booking platforms, AV systems" },
   { scope: "hubs:read", description: "EV charging hub network — locations, port availability, EV staging", audience: "EV manufacturers, charging operators" },
   { scope: "pricing:read", description: "Dynamic fare quotes for a pickup/dropoff and vehicle type", audience: "Booking apps, aggregators" },
+  { scope: "live:read", description: "See which public Travony broadcasts are live now and get the latest frame from one (live eyes for AI)", audience: "AI assistants, news and city-info agents" },
+  { scope: "corridors:book", description: "Book seats on fixed-fare corridors for riders (idempotent, spend-capped)", audience: "AI agents, travel and booking platforms" },
+  { scope: "arrivals:write", description: "Schedule arrive-by-time rides for riders (idempotent, spend-capped)", audience: "Calendar, travel and AI-assistant products" },
+  { scope: "receipts:verify", description: "Verify post-quantum ledger receipts for rides booked with your key", audience: "Auditors, expense and accounting tools" },
   { scope: "demand:read", description: "EV demand signals and hub demand heatmap data", audience: "City planners, fleet optimizers" },
 ];
 

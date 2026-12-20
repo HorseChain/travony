@@ -14,7 +14,7 @@ import { getRegionByCode, detectRegionFromCoordinates } from "./regionService";
 // The ride is auto-created (and broadcast to online drivers) DISPATCH_LEAD_MIN
 // minutes before pickup time, so a driver is on the way exactly when needed.
 
-const DISPATCH_LEAD_MIN = 7;
+export const DISPATCH_LEAD_MIN = 7;
 const ACTIVE_RIDE_STATUSES = ["pending", "accepted", "arriving", "started", "in_progress"] as const;
 
 export const DEFAULT_BUFFERS: Record<string, number> = {
@@ -77,6 +77,16 @@ export function nextDeadline(sub: ScheduledArrival, now: Date): { deadline: Date
   return null;
 }
 
+/** Hub type shown on the driver card for a scheduled arrival's category. */
+export function hubTypeFromCategory(category: string | null | undefined): string {
+  const c = String(category || "").toLowerCase();
+  if (c.includes("flight") || c.includes("airport")) return "airport";
+  if (c.includes("class") || c.includes("school") || c.includes("univ")) return "university";
+  if (c.includes("prayer") || c.includes("mosque")) return "mosque";
+  if (c.includes("station") || c.includes("train")) return "station";
+  return "other";
+}
+
 export function computeTimes(sub: ScheduledArrival, now: Date) {
   const occ = nextDeadline(sub, now);
   if (!occ) return null;
@@ -132,47 +142,37 @@ async function dispatchArrivalRide(sub: ScheduledArrival, times: NonNullable<Ret
   const currency = region?.currency || "AED";
   const feePercent = region ? region.platformFeePercent : 10;
 
-  const pricing = await calculateOptimalPrice(pickupLat, pickupLng, destLat, destLng, "economy", regionCode);
-  const fare = pricing.total;
-  const fees = calculateFeeBreakdown(fare, feePercent);
+  // Fare is computed once, here, and locked on the ride before dispatch — an
+  // arrival-deadline ride never reprices afterwards.
+  // A "Name the Moment" booking already carries its locked fare. Older rows
+  // are priced here, flat (no demand / time-of-day / traffic multipliers) so
+  // the "surge 1.00" label below is true.
+  const lockedFare = sub.lockedFare ? parseFloat(sub.lockedFare) : NaN;
+  const fare = Number.isFinite(lockedFare) && lockedFare > 0
+    ? lockedFare
+    : (await calculateOptimalPrice(pickupLat, pickupLng, destLat, destLng, "economy", regionCode, { flat: true })).total;
 
   const rideId = randomUUID();
-  const blockchainHash = generateRideHash({
-    rideId,
-    customerId: sub.userId,
-    driverId: "pending",
-    pickupAddress: sub.pickupAddress,
-    dropoffAddress: sub.destAddress,
-    fare,
-    platformFee: fees.platformFee,
-    driverShare: fees.driverShare,
-    timestamp: new Date(),
-  } as any);
-
   try {
-    await storage.createRide({
-      id: rideId,
-      customerId: sub.userId,
-      serviceTypeId: "st-economy",
-      pickupAddress: sub.pickupAddress,
-      pickupLat: sub.pickupLat,
-      pickupLng: sub.pickupLng,
-      dropoffAddress: sub.destAddress,
-      dropoffLat: sub.destLat,
-      dropoffLng: sub.destLng,
-      status: "pending",
-      estimatedFare: fare.toFixed(2),
-      distance: times.distanceKm.toFixed(2),
-      duration: times.etaMin,
+    // Same shared booking brain as every other channel (fees, driver match,
+    // hash, insert, broadcast to all online approved drivers).
+    const { createBrainRide } = await import("./bookingBrain");
+    await createBrainRide({
+      userId: sub.userId,
+      pickup: { lat: pickupLat, lng: pickupLng, address: sub.pickupAddress },
+      dropoff: { lat: destLat, lng: destLng, address: sub.destAddress },
+      choice: { id: "st-economy", type: "economy", label: "Economy", fare },
+      quote: { regionCode, currency, feePercent, distanceKm: times.distanceKm, durationMin: times.etaMin },
       paymentMethod: "cash",
-      paymentStatus: "pending",
-      platformFee: fees.platformFee.toFixed(2),
-      driverEarnings: fees.driverShare.toFixed(2),
-      blockchainHash,
-      currency,
-      regionCode,
-      riderPriority: "reliable",
-    } as any);
+      channel: "link",
+      presetRideId: rideId,
+      skipEngagedGuard: true,
+      rideOverrides: {
+        arrivalDeadline: times.deadline,
+        hubType: hubTypeFromCategory(sub.category),
+        surgeMultiplier: "1.00",
+      },
+    });
   } catch (error) {
     // Occurrence stays claimed: we miss this one rather than risk two cars.
     console.error(
@@ -181,7 +181,10 @@ async function dispatchArrivalRide(sub: ScheduledArrival, times: NonNullable<Ret
     );
     return;
   }
-
+  // Arrivals an AI agent scheduled credit that agent's partner key like any other agent booking.
+  await import("./agentGateway")
+    .then((m) => m.attributeScheduledRideToPartner(sub.id, rideId))
+    .catch((e) => console.error("[OnTimeArrivals] partner attribution failed:", e?.message || e));
   await db
     .update(scheduledArrivals)
     .set({
@@ -191,11 +194,6 @@ async function dispatchArrivalRide(sub: ScheduledArrival, times: NonNullable<Ret
       updatedAt: new Date(),
     })
     .where(eq(scheduledArrivals.id, sub.id));
-
-  // Broadcast to ALL online drivers — same rule as every pending ride.
-  notifyOnlineDriversOfNewRide(rideId).catch((error) =>
-    console.error("[OnTimeArrivals] broadcast error:", error),
-  );
 
   console.log(
     `[OnTimeArrivals] Dispatched ride ${rideId} for "${sub.label}" (arrive by ${times.deadline.toISOString()}, pickup ${times.pickupAt.toISOString()})`,
@@ -436,7 +434,7 @@ router.delete("/api/scheduled-arrivals/:id", async (req, res) => {
 // account by phone) and create a real scheduled arrival that the engine
 // dispatches to online drivers.
 
-const MAX_ACTIVE_PER_GUEST = 3;
+export const MAX_ACTIVE_PER_GUEST = 3;
 
 // Anti-abuse controls for the public scheduling endpoint. This surface creates
 // real dispatchable rides, so beyond the per-guest active cap we rate-limit by
@@ -445,7 +443,7 @@ const MAX_ACTIVE_PER_GUEST = 3;
 // only ever makes the limits briefly more generous, never unsafe amounts.
 const tryWindows = new Map<string, { count: number; resetAt: number }>();
 
-function bumpWindow(key: string, limit: number, windowMs: number): boolean {
+export function bumpWindow(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now();
   const w = tryWindows.get(key);
   if (!w || now >= w.resetAt) {
@@ -461,7 +459,7 @@ setInterval(() => {
   tryWindows.forEach((w, k) => { if (now >= w.resetAt) tryWindows.delete(k); });
 }, 10 * 60 * 1000).unref?.();
 
-function callerIp(req: any): string {
+export function callerIp(req: any): string {
   const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
   return fwd || req.ip || req.socket?.remoteAddress || "unknown";
 }

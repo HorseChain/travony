@@ -34,6 +34,7 @@ import {
   driverDocuments,
   evCarConnections,
   accountDeletionRequests,
+  assistantConversations,
 } from "@shared/schema";
 import { eq, inArray, and } from "drizzle-orm";
 import { storage } from "./storage";
@@ -165,6 +166,8 @@ export async function deleteAccount(
     await tx.delete(savedAddresses).where(eq(savedAddresses.userId, userId));
     await tx.delete(emergencyContacts).where(eq(emergencyContacts.userId, userId));
     await tx.delete(paymentMethods).where(eq(paymentMethods.userId, userId));
+    // Saved chats (messages cascade with the conversation).
+    await tx.delete(assistantConversations).where(eq(assistantConversations.userId, userId));
 
     if (driverRecord) {
       await tx

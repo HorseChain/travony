@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Travony Ride Ledger — every real ride, public and verifiable</title>
+<meta name="description" content="Every completed Travony ride as a signed, hash-chained public entry: fare, platform fee and driver share. No names, no addresses. Verify it yourself.">
+<link rel="canonical" href="https://noderoad.net/ledger">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<meta property="og:title" content="Travony Ride Ledger">
+<meta property="og:description" content="Every real ride, public and verifiable. See exactly how each fare is split between the driver and the platform.">
+<meta property="og:url" content="https://noderoad.net/ledger">
+<meta property="og:image" content="https://noderoad.net/icons/icon-512.png">
+<meta name="twitter:card" content="summary">
+<style>
+  :root{--bg:#0b0f14;--card:#121923;--line:#1f2a38;--text:#e8eef6;--dim:#8a9bb0;--green:#2dd4a0;--red:#ff5a5f}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:960px;margin:0 auto;padding:32px 20px 80px}
+  a{color:var(--green)}
+  .top{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--dim)}
+  h1{font-size:34px;line-height:1.15;margin:28px 0 8px}
+  .sub{color:var(--dim);max-width:640px;margin:0 0 28px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:24px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .stat b{display:block;font-size:26px}
+  .stat span{color:var(--dim);font-size:13px}
+  .note{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--green);border-radius:8px;padding:14px 16px;margin:0 0 24px;color:var(--dim);font-size:14px}
+  .note strong{color:var(--text)}
+  .bar{display:flex;gap:10px;align-items:center;margin:0 0 12px;flex-wrap:wrap}
+  button{background:var(--green);color:#04150f;border:0;border-radius:8px;padding:9px 16px;font-weight:600;font-size:14px;cursor:pointer}
+  button:disabled{opacity:.5;cursor:default}
+  #vres{font-size:14px;color:var(--dim)}
+  .ok{color:var(--green)}.bad{color:var(--red)}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{color:var(--dim);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  td.n{text-align:right;font-variant-numeric:tabular-nums}
+  .scroll{overflow-x:auto}
+  .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--dim)}
+  .empty{padding:32px;text-align:center;color:var(--dim)}
+  .tag{font-size:11px;background:#1d2b3a;border-radius:4px;padding:2px 6px;color:var(--green)}
+  details{margin-top:28px;color:var(--dim);font-size:14px}
+  summary{cursor:pointer;color:var(--text)}
+  pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px}
+  h2{font-size:22px;margin:36px 0 6px}
+  .live-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--dim);margin-right:6px}
+  .live-dot.on{background:var(--green);box-shadow:0 0 0 0 rgba(45,212,160,.6);animation:p 2s infinite}
+  @keyframes p{0%,100%{box-shadow:0 0 0 0 rgba(45,212,160,.55)}50%{box-shadow:0 0 0 7px rgba(45,212,160,0)}}
+  tr.fresh td{background:rgba(45,212,160,.12)}
+  textarea{width:100%;min-height:150px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:12px ui-monospace,Menlo,Consolas,monospace}
+  .keys{display:grid;gap:10px;margin:12px 0}
+  .key{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:13px;color:var(--dim)}
+  .key b{color:var(--text)} .key .pk{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;word-break:break-all;margin-top:6px;max-height:54px;overflow:hidden}
+  .pill{font-size:11px;border-radius:999px;padding:2px 8px;margin-left:6px}
+  .pill.active{background:#12392c;color:var(--green)} .pill.retired{background:#2a2f38;color:var(--dim)}
+  .checks{list-style:none;padding:0;margin:10px 0;font-size:14px} .checks li{padding:3px 0}
+  footer{margin-top:40px;font-size:13px;color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><a href="/">&larr; Travony</a><span>noderoad.net/ledger</span></div>
+  <h1>The Travony Ride Ledger</h1>
+  <p class="sub">Every completed ride, public and checkable. See how each fare is split between the driver and the platform. No names, no addresses, no coordinates.</p>
+
+  <div class="grid" id="stats"></div>
+
+  <div class="note"><strong>What this is, and is not.</strong> Each entry is signed by Travony with a public key and linked to the one before it, so any change to a past entry is detectable. It is not a blockchain, and Travony could still rewrite its own history, so save the head hash from time to time and compare. Seeded demo rides, test rides and test accounts are left out. The ledger starts small because it only counts real rides.</div>
+
+
+  <h2>Signed settlement feed</h2>
+  <p class="sub" style="margin-bottom:12px"><span class="live-dot" id="liveDot"></span><span id="liveState">Connecting…</span> Each row is signed with a post-quantum key (ML-DSA-65). New rides appear here as they settle.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Completed (UTC)</th><th>Country</th><th class="n">Fare</th><th class="n">Driver</th><th class="n">Partner</th><th class="n">Platform</th><th>Key</th><th>Hash</th></tr></thead>
+    <tbody id="pqcRows"><tr><td colspan="9" class="empty">Loading…</td></tr></tbody>
+  </table></div>
+
+  <h2>Public keys</h2>
+  <p class="sub" style="margin-bottom:0">Active and retired signing keys. Retired keys stay listed so old receipts stay checkable. Machine-readable copy: <a href="/.well-known/travony-pqc-keys.json">/.well-known/travony-pqc-keys.json</a>.</p>
+  <div class="keys" id="keys"><div class="key">Loading…</div></div>
+
+  <h2>Public timestamps on BNB Smart Chain</h2>
+  <p class="sub" style="margin-bottom:0" id="anchorSub">Loading…</p>
+  <div class="bar" style="margin-top:12px">
+    <button id="anchorBtn" type="button">Connect wallet and anchor latest</button>
+    <span id="anchorResult" role="status"></span>
+  </div>
+  <p class="sub">This uses a browser wallet extension such as Trust Wallet. The wallet stays in your control; it asks you to approve one zero-value transaction, and you pay its network fee in BNB. On mainnet, the transaction is permanent and the fee is real BNB. No recovery phrase or private key is sent to Travony.</p>
+  <div class="keys" id="anchors"></div>
+
+  <h2>Verify a receipt</h2>
+  <p class="sub" style="margin-bottom:10px">Paste a receipt (the JSON your app gives you after a ride). We check the hash, the signature, the key id and where the entry sits in the chain. This check runs on Travony's verify endpoint (<code>POST /api/pqc-ledger/verify</code>). To check without trusting us, use the steps at the bottom and the public keys above.</p>
+  <textarea id="rcpt" placeholder='{"payload":{...},"signing_key_id":"travony-pqc-2026-v1","signature":"...","hash":"..."}'></textarea>
+  <div class="bar" style="margin-top:10px"><button id="rbtn" type="button">Verify receipt</button><span id="rres"></span></div>
+  <ul class="checks" id="rchecks"></ul>
+
+  <h2>Earlier ledger (Ed25519)</h2>
+  <div class="bar">
+    <button id="vbtn" type="button">Verify these entries in my browser</button>
+    <span id="vres"></span>
+  </div>
+
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Completed (UTC)</th><th>Region</th><th class="n">km</th><th class="n">Fare</th><th class="n">Platform fee</th><th class="n">Driver share</th><th>Entry</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="8" class="empty">Loading…</td></tr></tbody>
+  </table></div>
+
+  <details>
+    <summary>Verify it yourself (any language)</summary>
+    <p>Get the key from <a href="/api/ledger/public-key">/api/ledger/public-key</a> and the entries from <a href="/api/ledger">/api/ledger</a>. For each entry, remove <code>hash</code> and <code>signature</code>, sort the remaining keys, and write compact JSON. Then check that the SHA-256 of that text equals <code>hash</code>, the Ed25519 signature of that text matches <code>signature</code> under the public key, and the <code>prevHash</code> of each entry is the <code>hash</code> of the one before it (entry 1 uses 64 zeros).</p>
+    <p style="margin-top:12px"><strong>Post-quantum entries.</strong> Take an entry's payload and write it as compact JSON with keys sorted. SHA3-256 of that text is the <code>hash</code>. The <code>signature</code> is ML-DSA-65 (FIPS 204) over the raw 32-byte digest, checked against the public key whose id matches <code>signing_key_id</code>. Each <code>prev_hash</code> equals the hash before it (entry 1 uses 64 zeros). Keys: <a href="/.well-known/travony-pqc-keys.json">/.well-known/travony-pqc-keys.json</a>.</p>
+    <pre id="head"></pre>
+  </details>
+  <footer>Platform fee shown is what Travony actually charged on each ride. Prayer rides are free and appear with a zero fare.</footer>
+</div>
+<script>
+(function(){
+  var data = null;
+  function el(t, c, txt){ var e=document.createElement(t); if(c) e.className=c; if(txt!==undefined) e.textContent=txt; return e; }
+  function money(n, cur){ return cur + " " + Number(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}); }
+  function canon(v){
+    if (v===null || typeof v!=="object") return JSON.stringify(v);
+    if (Array.isArray(v)) return "["+v.map(canon).join(",")+"]";
+    return "{"+Object.keys(v).sort().map(function(k){return JSON.stringify(k)+":"+canon(v[k]);}).join(",")+"}";
+  }
+  function hex(buf){ return Array.prototype.map.call(new Uint8Array(buf),function(b){return ("0"+b.toString(16)).slice(-2);}).join(""); }
+  function b64(s){ var bin=atob(s), a=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i); return a; }
+
+  function render(d){
+    data = d;
+    var stats = document.getElementById("stats"); stats.textContent="";
+    function stat(v,l){ var s=el("div","stat"); s.appendChild(el("b",null,v)); s.appendChild(el("span",null,l)); stats.appendChild(s); }
+    stat(String(d.count), "real rides recorded");
+    Object.keys(d.totals).forEach(function(cur){
+      var t=d.totals[cur];
+      stat(Math.round(t.km).toLocaleString()+" km", "driven ("+cur+" rides)");
+      var pct = t.splitFare>0 ? (t.driverShare/t.splitFare*100) : 0;
+      stat(t.splitFare>0 ? pct.toFixed(1)+"%" : "—", "of "+cur+" fares went to drivers"+(t.noSplit?" (rides with a recorded split)":""));
+      if (t.noSplit) stat(String(t.noSplit), "older rides with no split recorded");
+      stat(money(t.platformFee,cur), "platform fee in total");
+    });
+    if (d.freeRides) stat(String(d.freeRides), "free rides (prayer rides)");
+    var tb = document.getElementById("rows"); tb.textContent="";
+    if (!d.entries.length){
+      var tr=el("tr"), td=el("td","empty","No real rides recorded yet. The first one will appear here the moment it completes."); td.colSpan=8; tr.appendChild(td); tb.appendChild(tr);
+    }
+    d.entries.forEach(function(e){
+      var tr=el("tr");
+      tr.appendChild(el("td",null,String(e.seq)));
+      tr.appendChild(el("td",null,e.completedAt.replace("T"," ").slice(0,16)));
+      tr.appendChild(el("td",null,e.region));
+      tr.appendChild(el("td","n",e.distanceKm.toFixed(1)));
+      var f=el("td","n",e.free?"Free":money(e.fare,e.currency)); tr.appendChild(f);
+      tr.appendChild(el("td","n",e.free?"—":(e.platformFee===null?"not recorded":money(e.platformFee,e.currency))));
+      tr.appendChild(el("td","n",e.free?"—":(e.driverShare===null?"not recorded":money(e.driverShare,e.currency))));
+      tr.appendChild(el("td","mono",e.hash.slice(0,10)+"…"));
+      tb.appendChild(tr);
+    });
+    document.getElementById("head").textContent = "Head hash: "+(d.headHash||"(no entries yet)")+"\n"+d.verify.algorithm;
+  }
+
+  async function verify(){
+    var out=document.getElementById("vres"), btn=document.getElementById("vbtn");
+    if(!data||!data.entries.length){ out.textContent="Nothing to verify yet."; return; }
+    btn.disabled=true; out.className=""; out.textContent="Verifying…";
+    try{
+      var pem=(await (await fetch("/api/ledger/public-key")).text()).replace(/-----[^-]+-----/g,"").replace(/\s+/g,"");
+      var key=await crypto.subtle.importKey("spki",b64(pem),{name:"Ed25519"},false,["verify"]);
+      var bad=0, chainBad=0;
+      for(var i=0;i<data.entries.length;i++){
+        var e=data.entries[i], p={};
+        Object.keys(e).forEach(function(k){ if(k!=="hash"&&k!=="signature") p[k]=e[k]; });
+        var c=canon(p), bytes=new TextEncoder().encode(c);
+        var okSig=await crypto.subtle.verify({name:"Ed25519"},key,b64(e.signature),bytes);
+        var okHash=hex(await crypto.subtle.digest("SHA-256",bytes))===e.hash;
+        if(!okSig||!okHash) bad++;
+        var older=data.entries[i+1];
+        if(older && older.hash!==e.prevHash) chainBad++;
+      }
+      if(!bad&&!chainBad){ out.className="ok"; out.textContent="All "+data.entries.length+" entries verified: signatures, hashes and chain links match."; }
+      else { out.className="bad"; out.textContent=bad+" entries failed signature/hash checks, "+chainBad+" chain links broke."; }
+    }catch(err){
+      out.className="bad";
+      out.textContent="This browser can't check Ed25519 signatures. Use the steps below, or a recent Chrome, Safari or Firefox.";
+    }
+    btn.disabled=false;
+  }
+  document.getElementById("vbtn").addEventListener("click",verify);
+  fetch("/api/ledger?limit=100").then(function(r){return r.json();}).then(render).catch(function(){
+    document.getElementById("rows").textContent="Could not load the ledger. Please try again.";
+  });
+})();
+</script>
+<script>
+(function(){
+  function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
+  var rows=document.getElementById("pqcRows"),seen={};
+  function cell(tr,txt,cls){tr.appendChild(el("td",cls||null,txt));}
+  function addRow(e,fresh,append){
+    if(seen[e.seq])return; seen[e.seq]=1;
+    var tr=el("tr",fresh?"fresh":null);
+    cell(tr,String(e.seq)); cell(tr,e.completed_at.replace("T"," ").slice(0,16)); cell(tr,e.country_code);
+    cell(tr,e.currency+" "+e.gross_fare,"n"); cell(tr,e.driver_payout,"n"); cell(tr,e.partner_payout,"n"); cell(tr,e.platform_fee,"n");
+    cell(tr,e.signing_key_id,"mono"); cell(tr,e.hash.slice(0,10)+"…","mono");
+    if(append) rows.appendChild(tr); else rows.insertBefore(tr,rows.firstChild);
+    if(fresh) setTimeout(function(){tr.classList.remove("fresh");},6000);
+  }
+  function clearEmpty(){ if(rows.firstChild&&rows.firstChild.firstChild&&rows.firstChild.firstChild.className==="empty") rows.textContent=""; }
+  fetch("/api/pqc-ledger?limit=30").then(function(r){return r.json();}).then(function(d){
+    rows.textContent="";
+    if(!d.entries.length){var tr=el("tr");var td=el("td","empty","No signed entries yet. The first real ride that settles will appear here live.");td.colSpan=9;tr.appendChild(td);rows.appendChild(tr);}
+    d.entries.forEach(function(e){addRow(e,false,true);});
+  }).catch(function(){rows.textContent="Could not load the signed feed.";});
+
+  var dot=document.getElementById("liveDot"),st=document.getElementById("liveState");
+  if(window.EventSource){
+    var es=new EventSource("/api/pqc-ledger/stream");
+    es.addEventListener("hello",function(){dot.className="live-dot on";st.textContent="Live.";});
+    es.addEventListener("entry",function(ev){ try{ clearEmpty(); addRow(JSON.parse(ev.data),true,false);}catch(e){} });
+    es.onerror=function(){dot.className="live-dot";st.textContent="Reconnecting…";};
+  } else { st.textContent="This browser can't hold a live connection. Refresh to see new entries."; }
+
+  fetch("/.well-known/travony-pqc-keys.json").then(function(r){return r.json();}).then(function(d){
+    var box=document.getElementById("keys"); box.textContent="";
+    d.keys.forEach(function(k){
+      var c=el("div","key"); var h=el("div"); h.appendChild(el("b",null,k.key_id)); h.appendChild(el("span","pill "+(k.status==="active"?"active":"retired"),k.status)); c.appendChild(h);
+      c.appendChild(el("div",null,k.algorithm+" · created "+k.created_at.slice(0,10)+(k.retired_at?" · retired "+k.retired_at.slice(0,10):"")));
+      c.appendChild(el("div","pk",k.public_key)); box.appendChild(c);
+    });
+    if(!d.keys.length) box.appendChild(el("div","key","No keys published yet."));
+  }).catch(function(){document.getElementById("keys").textContent="Could not load the keys.";});
+
+  fetch("/api/pqc-ledger/anchors").then(function(r){return r.json();}).then(function(d){
+    var sub=document.getElementById("anchorSub"), box=document.getElementById("anchors"); box.textContent="";
+    sub.textContent=(d.active
+      ? "Automated anchors are enabled for "+d.network+". "
+      : "Automatic anchoring is off. You can submit one manually from a browser wallet. ") +
+      "An anchor publishes only the latest ledger sequence and hash as transaction data. It moves no customer funds and does not make this ledger a blockchain."+
+      (d.is_mainnet?" Mainnet is selected: each anchor is public and permanent, and the wallet pays real BNB gas.":" This is the test network, so anchors are practice only.");
+    if(!d.anchors.length){ box.appendChild(el("div","key","No anchor yet. "+d.status)); return; }
+    d.anchors.forEach(function(a){
+      var c=el("div","key"); var h=el("div"); h.appendChild(el("b",null,"Ledger entry #"+a.ledger_seq)); h.appendChild(el("span","pill "+(a.status==="confirmed"?"active":"retired"),a.status)); c.appendChild(h);
+      c.appendChild(el("div",null,"Anchored "+a.anchored_at.slice(0,16).replace("T"," ")+" UTC"+(a.block_number?" · block "+a.block_number:"")));
+      c.appendChild(el("div","pk",a.head_hash));
+      if(a.explorer_url){ var l=el("a",null,"View transaction"); l.href=a.explorer_url; l.target="_blank"; l.rel="noopener noreferrer"; c.appendChild(l); }
+      box.appendChild(c);
+    });
+  }).catch(function(){document.getElementById("anchorSub").textContent="Could not load anchors.";});
+
+  (function(){
+    var btn=document.getElementById("anchorBtn"), out=document.getElementById("anchorResult");
+    var cfg={97:{chainId:"0x61",chainName:"BNB Smart Chain Testnet",nativeCurrency:{name:"tBNB",symbol:"tBNB",decimals:18},rpcUrls:["https://data-seed-prebsc-1-s1.bnbchain.org:8545"],blockExplorerUrls:["https://testnet.bscscan.com"]},
+      56:{chainId:"0x38",chainName:"BNB Smart Chain",nativeCurrency:{name:"BNB",symbol:"BNB",decimals:18},rpcUrls:["https://bsc-dataseed.bnbchain.org"],blockExplorerUrls:["https://bscscan.com"]}};
+    function tell(text,bad){out.className=bad?"bad":"ok";out.textContent=text;}
+    btn.addEventListener("click",async function(){
+      btn.disabled=true; out.className=""; out.textContent="Connecting to wallet…";
+      try{
+        var head=await (await fetch("/api/pqc-ledger?limit=1")).json();
+        var latest=head.entries&&head.entries[0];
+        if(!latest||!latest.hash) throw new Error("There is no settled ride on the public ledger to anchor yet. No wallet transaction was sent.");
+        if(!window.ethereum) throw new Error("No compatible wallet extension found. Install or unlock Trust Wallet Extension, then reload this page.");
+        var info=await (await fetch("/api/pqc-ledger/anchors")).json(), chain=Number(info.chain_id), net=cfg[chain];
+        if(!net) throw new Error("Unsupported BNB Chain network.");
+        var accounts=await window.ethereum.request({method:"eth_requestAccounts"});
+        if(!accounts||!accounts[0]) throw new Error("No wallet account was returned.");
+        var from=accounts[0], current=await window.ethereum.request({method:"eth_chainId"});
+        if(String(current).toLowerCase()!==net.chainId){
+          try{ await window.ethereum.request({method:"wallet_switchEthereumChain",params:[{chainId:net.chainId}]}); }
+          catch(switchErr){
+            if(switchErr&&switchErr.code===4902) await window.ethereum.request({method:"wallet_addEthereumChain",params:[net]});
+            else throw switchErr;
+          }
+        }
+        var plain="TRAVONY1|"+latest.seq+"|"+latest.hash;
+        var bytes=new TextEncoder().encode(plain), hex="0x"+Array.from(bytes).map(function(b){return b.toString(16).padStart(2,"0");}).join("");
+        if(info.is_mainnet&&!window.confirm("BNB Smart Chain MAINNET: this transaction is permanent and public. It sends 0 BNB to your own address but spends real BNB on gas. Continue?")) throw new Error("Cancelled. No transaction was sent.");
+        tell("Review the zero-value transaction in your wallet. It includes only the public ledger hash; you pay the BNB network fee.",false);
+        var txHash=await window.ethereum.request({method:"eth_sendTransaction",params:[{from:from,to:from,value:"0x0",data:hex}]});
+        tell("Waiting for BNB Chain confirmation…",false);
+        var saved=await fetch("/api/pqc-ledger/anchors/confirm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({txHash:txHash})});
+        var body=await saved.json();
+        if(!saved.ok) throw new Error(body.error||"Could not verify the transaction.");
+        tell("Ledger entry #"+body.ledger_seq+" anchored. Transaction: "+body.tx_hash,false);
+        setTimeout(function(){location.reload();},2500);
+      }catch(e){ tell(e&&e.message?e.message:"Wallet connection was cancelled.",true); }
+      finally{btn.disabled=false;}
+    });
+  })();
+
+  document.getElementById("rbtn").addEventListener("click",function(){
+    var out=document.getElementById("rres"),list=document.getElementById("rchecks"); list.textContent=""; out.className=""; out.textContent="";
+    var body; try{ body=JSON.parse(document.getElementById("rcpt").value); }catch(e){ out.className="bad"; out.textContent="That isn't valid JSON."; return; }
+    if(body.payload===undefined&&body.receipt) body=body.receipt;
+    out.textContent="Checking…";
+    fetch("/api/pqc-ledger/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json();}).then(function(d){
+      out.className=d.valid?"ok":"bad"; out.textContent=d.valid?"Valid receipt.":("Not valid: "+(d.reason||d.error||"check failed"));
+      var c=d.checks||{};
+      function li(ok,txt){var l=el("li",ok?"ok":(ok===null?null:"bad"),(ok===null?"– ":(ok?"✓ ":"✗ "))+txt);list.appendChild(l);}
+      li(!!c.hashMatches,"Hash matches the payload"); li(!!c.keyKnown,"Signing key is known ("+(d.signing_key_id||"?")+")");
+      li(!!c.signatureValid,"ML-DSA-65 signature is valid for that key"); li(!!c.onLedger,"Entry is on the public ledger");
+      li(c.chainLinked===null?null:!!c.chainLinked, c.chainLinked===null?"Chain position not checked (entry not on the ledger)":"Chain link to the previous entry is intact");
+    }).catch(function(){out.className="bad";out.textContent="Verification is unavailable right now.";});
+  });
+})();
+</script>
+</body>
+</html>

@@ -237,55 +237,36 @@ async function dispatchPrayerRide(sub: PrayerRideSubscription, times: ComputedPr
   // and no driver earnings. Drivers accept these voluntarily; every completed
   // prayer ride counts toward the driver's prayer rides badge instead.
   const fare = 0;
-  const fees = { platformFee: 0, driverShare: 0 };
 
   const rideId = randomUUID();
   const dropoffAddress = sub.mosqueAddress || sub.mosqueName;
-  const blockchainHash = generateRideHash({
-    rideId,
-    customerId: sub.userId,
-    driverId: "pending",
-    pickupAddress: sub.pickupAddress,
-    dropoffAddress,
-    fare,
-    platformFee: fees.platformFee,
-    driverShare: fees.driverShare,
-    timestamp: new Date(),
-  } as any);
-
-  await storage.createRide({
-    id: rideId,
-    customerId: sub.userId,
-    serviceTypeId: "st-economy",
-    pickupAddress: sub.pickupAddress,
-    pickupLat: sub.pickupLat,
-    pickupLng: sub.pickupLng,
-    dropoffAddress,
-    dropoffLat: sub.mosqueLat,
-    dropoffLng: sub.mosqueLng,
-    status: "pending",
-    estimatedFare: fare.toFixed(2),
-    distance: times.distanceKm.toFixed(2),
-    duration: times.etaMin,
+  // Same shared booking brain as every other channel (hash, insert, driver
+  // match, broadcast to all online approved drivers). Fare 0 → never settles.
+  const { createBrainRide } = await import("./bookingBrain");
+  await createBrainRide({
+    userId: sub.userId,
+    pickup: { lat: pickupLat, lng: pickupLng, address: sub.pickupAddress },
+    dropoff: { lat: destLat, lng: destLng, address: dropoffAddress },
+    choice: { id: "st-economy", type: "economy", label: "Prayer ride", fare },
+    quote: {
+      regionCode, currency, feePercent: 0,
+      distanceKm: times.distanceKm, durationMin: times.etaMin,
+    },
     paymentMethod: "cash",
-    paymentStatus: "pending",
-    platformFee: fees.platformFee.toFixed(2),
-    driverEarnings: fees.driverShare.toFixed(2),
-    blockchainHash,
-    currency,
-    regionCode,
-    riderPriority: "reliable",
-  } as any);
+    channel: "link",
+    presetRideId: rideId,
+    skipEngagedGuard: true,
+    rideOverrides: {
+      hubType: "mosque",
+      arrivalDeadline: times.prayerTime,
+      surgeMultiplier: "1.00",
+    },
+  });
 
   await db
     .update(prayerRideDispatches)
     .set({ rideId })
     .where(eq(prayerRideDispatches.id, dispatchId));
-
-  // Broadcast to ALL online drivers — same rule as every pending ride.
-  notifyOnlineDriversOfNewRide(rideId).catch((error) =>
-    console.error("[PrayerRides] broadcast error:", error),
-  );
 
   notifyRiderLockedIn(sub, times).catch(() => {});
 

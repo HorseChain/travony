@@ -1,0 +1,41 @@
+/**
+ * Server-side feature switches.
+ *
+ * The apps already hide these long-tail features (client/constants/features.ts).
+ * Here the matching server routes (coffee, EV, name-your-fare) and the background
+ * dispatch engines (prayer rides, on-time arrivals) stay OFF by default so there
+ * is less to run, secure and maintain. The prayer/on-time read endpoints stay
+ * mounted because the landing page calls them. Nothing is deleted: set the
+ * ENABLE_FEATURES environment variable to a comma-separated list (for example
+ * ENABLE_FEATURES=coffee,ev) and restart to turn any of them back on.
+ *
+ * "crypto" covers every token / on-chain behavior: Polygon ride recording, USDT
+ * and HRS payment choices, USDT withdrawals. Off by default — Travony settles
+ * only in fiat / local currency against real completed rides.
+ */
+export const SWITCHABLE_FEATURES = [
+  "coffee",
+  "ev",
+  "prayerRides",
+  "onTimeArrivals",
+  "nameYourFare",
+  "crypto",
+] as const;
+
+export type ServerFeature = (typeof SWITCHABLE_FEATURES)[number];
+
+const enabled = new Set(
+  (process.env.ENABLE_FEATURES || "")
+    .split(",")
+    .map((s: string) => s.trim())
+    .filter(Boolean),
+);
+
+export function serverFeatureEnabled(feature: ServerFeature): boolean {
+  return enabled.has(feature);
+}
+
+/** True only when crypto/on-chain behavior has been explicitly switched back on. */
+export function cryptoEnabled(): boolean {
+  return enabled.has("crypto");
+}

@@ -12,7 +12,7 @@ Travony is an intelligent mobility network that transforms private vehicles — 
 - Fleet operators to dispatch, monitor, and earn from their vehicles
 - Third-party apps to embed ride-hailing, EV hub intelligence, and blockchain-verified trip records
 
-**Base URL:** \`https://api.travony.app/api\`
+**Base URL:** \`https://noderoad.net/api\`
 
 **Authentication:**
 - **User sessions:** Pass \`Authorization: Bearer <session_token>\` after OTP login
@@ -40,12 +40,12 @@ Every partner key belongs to a plan tier. Each metered call counts against your 
 Keys carry granular scopes (\`resource:action\`): \`fleet:read\`, \`fleet:write\`, \`rides:read\`, \`rides:write\`, \`hubs:read\`, \`pricing:read\`, \`demand:read\`. The legacy \`ev-hubs:read\` alias maps to \`hubs:read\`.`,
     contact: {
       name: "Travony Developer Relations",
-      url: "https://travony.app/developer",
+      url: "https://noderoad.net/developer",
       email: "api@travony.app",
     },
     license: {
       name: "Proprietary",
-      url: "https://travony.app/terms",
+      url: "https://noderoad.net/terms",
     },
   },
   servers: [
@@ -54,12 +54,12 @@ Keys carry granular scopes (\`resource:action\`): \`fleet:read\`, \`fleet:write\
       description: "Current server",
     },
     {
-      url: "https://api.travony.app/api",
+      url: "https://noderoad.net/api",
       description: "Production",
     },
   ],
   tags: [
-    { name: "Agent Gateway", description: "Let ChatGPT, Alexa and other AI agents book Travony rides. Five tools (list_service_types, get_quote, book_ride, get_ride_status, cancel_ride) over REST and MCP (POST /mcp). Idempotent bookings, per-key spend caps, signed webhooks, Ed25519-signed receipts. Focused OpenAPI manifest: /api/partner/v1/agent/openapi.json" },
+    { name: "Agent Gateway", description: "Let ChatGPT, Alexa and other AI agents book Travony rides. Core tools (list_service_types, get_quote, book_ride, get_ride_status, cancel_ride) over REST and MCP (POST /api/mcp). Five more are MCP tools: quote_verified_ride (signed quote), schedule_arrival_moment, book_corridor_seat, track_live_ride, verify_pqc_receipt. New scopes: arrivals:write, corridors:book, receipts:verify. Builders sign up at /partners, earn 5% of completed-ride fares and can fund optional prepaid voucher pools. Organisations get a booking link and QR at /hub-partner. Idempotent bookings, per-key spend caps, signed webhooks, Ed25519-signed receipts. Focused OpenAPI manifest: /api/partner/v1/agent/openapi.json" },
     { name: "Taxi Mode (Partners)", description: "The simplest API: onboard a car, flip taxi mode on/off, check status. Built for EV brands and fleets. Uses your X-API-Key." },
     { name: "Partner Data API", description: "Metered, scope-gated read access to hubs, pricing, rides and EV demand. Authenticate with X-API-Key. Counts against your plan quota." },
     { name: "Partner Usage & Billing", description: "Inspect your API consumption and manage your plan (Free/Starter/Growth) via Stripe." },
@@ -419,7 +419,7 @@ Keys carry granular scopes (\`resource:action\`): \`fleet:read\`, \`fleet:write\
         tags: ["Agent Gateway"],
         summary: "Book a ride as an AI agent (idempotent)",
         description:
-          "Books a real ride for a rider identified by phone. Requires Idempotency-Key header — retries replay the original booking instead of double-booking. Identify the acting agent with X-Agent-Id. Fare is server-computed; per-key daily spend caps apply. Scope: rides:write. Returns rideId, fare, pickup OTP and a live tracking URL (also texted to the rider). Status/cancel/receipt/webhooks: see /api/partner/v1/agent/openapi.json. MCP endpoint with the same tools: POST /mcp.",
+          "Books a real ride for a rider identified by phone. Requires Idempotency-Key header — retries replay the original booking instead of double-booking. Identify the acting agent with X-Agent-Id. Fare is server-computed; per-key daily spend caps apply. Scope: rides:write. Returns rideId, fare, pickup OTP and a live tracking URL (also texted to the rider). Status/cancel/receipt/webhooks: see /api/partner/v1/agent/openapi.json. MCP endpoint with the same tools: POST /api/mcp.",
         security: [{ ApiKeyAuth: [] }],
         parameters: [
           { name: "Idempotency-Key", in: "header", required: true, schema: { type: "string" } },

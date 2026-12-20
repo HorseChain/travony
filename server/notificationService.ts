@@ -51,7 +51,7 @@ export interface NotifyResult {
 const AUTOPILOT_DAILY_CAP = 3; // max autopilot notifications per user per day
 
 // Country-level fallback UTC offsets (minutes) for quiet-hours math.
-const REGION_TZ_OFFSET_MIN: Record<string, number> = {
+export const REGION_TZ_OFFSET_MIN: Record<string, number> = {
   AE: 240, SA: 180, QA: 180, KW: 180, BH: 180, OM: 240,
   BD: 360, IN: 330, PK: 300, LK: 330, NP: 345,
   EG: 120, TR: 180, NG: 60, KE: 180, ZA: 120,

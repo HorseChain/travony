@@ -1,4 +1,4 @@
-import React, { useEffect, useCallback } from "react";
+import React, { useEffect, useCallback, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { NavigationContainer, DefaultTheme, DarkTheme, LinkingOptions } from "@react-navigation/native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -19,6 +19,7 @@ import { NetworkStatusBanner } from "@/components/NetworkStatusBanner";
 import { useTheme } from "@/hooks/useTheme";
 import { AuthGateProvider } from "@/hooks/useAuthGate";
 import { LoginSheet } from "@/components/auth/LoginSheet";
+import { useAutoShareRiderLocation } from "@/hooks/useAutoShareRiderLocation";
 
 let KeyboardProvider: React.ComponentType<{ children: React.ReactNode }> | null = null;
 try {
@@ -73,6 +74,15 @@ function ThemedNavigation() {
   );
 }
 
+// Mounted once, app-wide: the instant a rider's ride is requested — by voice
+// through the assistant, typed, or booked by hand — their live GPS starts
+// reaching the driver automatically, no matter which screen is on top. A
+// no-op for the driver app (gated on role === "customer" inside the hook).
+function AutoShareRiderLocation() {
+  useAutoShareRiderLocation();
+  return null;
+}
+
 function SafeKeyboardProvider({ children }: { children: React.ReactNode }) {
   if (KeyboardProvider) {
     try {
@@ -89,12 +99,25 @@ export default function App() {
     ...Ionicons.font,
     ...MaterialIcons.font,
   });
+  const [fontLoadTimedOut, setFontLoadTimedOut] = useState(false);
+
+  // A stalled native font asset download must not keep both app variants on
+  // the branded splash screen forever. The app can use system fallbacks until
+  // the icon fonts finish loading.
+  useEffect(() => {
+    if (fontsLoaded || fontError) return;
+    const timer = setTimeout(() => {
+      console.warn("Icon fonts did not load in time; starting with system fallbacks.");
+      setFontLoadTimedOut(true);
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [fontsLoaded, fontError]);
 
   const onLayoutRootView = useCallback(async () => {
-    if (fontsLoaded || fontError) {
+    if (fontsLoaded || fontError || fontLoadTimedOut) {
       await SplashScreen.hideAsync();
     }
-  }, [fontsLoaded, fontError]);
+  }, [fontsLoaded, fontError, fontLoadTimedOut]);
 
   useEffect(() => {
     if (fontError) {
@@ -102,7 +125,7 @@ export default function App() {
     }
   }, [fontError]);
 
-  if (!fontsLoaded && !fontError) {
+  if (!fontsLoaded && !fontError && !fontLoadTimedOut) {
     return null;
   }
 
@@ -117,6 +140,7 @@ export default function App() {
                   <ThemedNavigation />
                   <LoginSheet />
                   <NetworkStatusBanner />
+                  <AutoShareRiderLocation />
                   <StatusBar style="auto" />
                 </AuthGateProvider>
               </SafeKeyboardProvider>
