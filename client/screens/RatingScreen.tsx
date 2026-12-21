@@ -34,6 +34,7 @@ interface Ride {
   dropoffAddress: string;
   estimatedFare: string | null;
   actualFare: string | null;
+  currency?: string | null;
 }
 
 interface SafetyReportResponse {
@@ -182,7 +183,7 @@ function ArrivedScreen({ ride }: { ride: Ride | undefined }) {
           </ThemedText>
         ) : null}
         {fare ? (
-          <ThemedText style={[arrivedStyles.fare, { color: theme.textOnPrimary }]}>AED {fare}</ThemedText>
+          <ThemedText style={[arrivedStyles.fare, { color: theme.textOnPrimary }]}>{ride?.currency || "USD"} {fare}</ThemedText>
         ) : null}
       </Animated.View>
     </View>
@@ -354,7 +355,7 @@ export default function RatingScreen() {
                     { color: tip === amount ? theme.textOnPrimary : theme.text },
                   ]}
                 >
-                  {amount === 0 ? "No tip" : `AED ${amount}`}
+                  {amount === 0 ? "No tip" : `${ride?.currency || "USD"} ${amount}`}
                 </ThemedText>
               </Pressable>
             ))}

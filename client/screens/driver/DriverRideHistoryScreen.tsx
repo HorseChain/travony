@@ -11,6 +11,7 @@ import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
 import { Colors, Spacing, Typography, BorderRadius } from "@/constants/theme";
+import { getDefaultCurrencyForRegion } from "@shared/regionDetect";
 
 interface Driver {
   id: string;
@@ -23,6 +24,7 @@ interface Ride {
   dropoffAddress: string;
   estimatedFare: string;
   actualFare?: string;
+  currency?: string | null;
   status: string;
   createdAt: string;
   completedAt?: string;
@@ -109,7 +111,7 @@ export default function DriverRideHistoryScreen() {
         </View>
         <View style={styles.fareInfo}>
           <ThemedText style={[styles.fareAmount, { color: getStatusColor(item.status) }]}>
-            AED {item.actualFare || item.estimatedFare || "0.00"}
+            {item.currency || getDefaultCurrencyForRegion((user as any)?.regionCode)} {item.actualFare || item.estimatedFare || "0.00"}
           </ThemedText>
           <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) + "20" }]}>
             <ThemedText style={[styles.statusText, { color: getStatusColor(item.status) }]}>

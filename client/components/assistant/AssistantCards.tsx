@@ -41,6 +41,8 @@ export interface BookingCardData {
   priceExplanation: string[];
   walletBalance: number;
   confirmPayload: Record<string, any>;
+  /** True only when pickup falls in an enforced zone requiring both permit + insurance. */
+  licensedAndInsured?: boolean;
 }
 
 export type AssistantCardData =
@@ -182,6 +184,14 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
             {card.distanceKm} km · ~{card.durationMin} min
             {card.surgeMultiplier > 1.05 ? ` · ${card.surgeMultiplier}x demand` : ""}
           </ThemedText>
+          {card.licensedAndInsured ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 }}>
+              <Ionicons name="shield-checkmark" size={13} color={theme.primary} />
+              <ThemedText style={{ ...Typography.captionBold, color: theme.primary }}>
+                Licensed & Insured Trip
+              </ThemedText>
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -282,7 +292,7 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
             {bookMutation.isPending ? (
               <ActivityIndicator size="small" color={theme.textOnPrimary} />
             ) : (
-              <ThemedText style={styles.confirmButtonText}>Confirm ride</ThemedText>
+              <ThemedText style={styles.confirmButtonText}>Confirm Ride</ThemedText>
             )}
           </Pressable>
         </View>
@@ -763,6 +773,7 @@ function MissionsCard({ card }: { card: Extract<AssistantCardData, { type: "miss
 function EarningsCard({ card }: { card: Extract<AssistantCardData, { type: "earnings" }> }) {
   const { theme } = useTheme();
   const [expanded, setExpanded] = useState(false);
+  const cur = (card as any).currency || "USD";
   const shown = expanded ? card.rides : card.rides.slice(0, 2);
   return (
     <CardShell>
@@ -771,7 +782,7 @@ function EarningsCard({ card }: { card: Extract<AssistantCardData, { type: "earn
           <Ionicons name="trending-up-outline" size={18} color={theme.primary} />
         </View>
         <View style={{ flex: 1 }}>
-          <ThemedText style={styles.bookingFare}>AED {card.totalAed}</ThemedText>
+          <ThemedText style={styles.bookingFare}>{cur} {card.totalAed}</ThemedText>
           <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>
             {card.rideCount} rides · last {card.days} days
           </ThemedText>
@@ -782,7 +793,7 @@ function EarningsCard({ card }: { card: Extract<AssistantCardData, { type: "earn
           <ThemedText style={[styles.txDesc, { color: theme.textSecondary }]} numberOfLines={1}>
             {r.to || "Trip"}
           </ThemedText>
-          <ThemedText style={styles.txAmount}>AED {parseFloat(r.earnings || "0").toFixed(2)}</ThemedText>
+          <ThemedText style={styles.txAmount}>{(r as any).currency || cur} {parseFloat(r.earnings || "0").toFixed(2)}</ThemedText>
         </View>
       ))}
       {card.rides.length > 2 && !expanded ? (
@@ -854,7 +865,7 @@ function PendingRidesCard({ card }: { card: Extract<AssistantCardData, { type: "
                 From: {r.pickup}
               </ThemedText>
             </View>
-            <ThemedText style={[styles.txAmount, { color: theme.primary }]}>AED {parseFloat(r.fare || "0").toFixed(2)}</ThemedText>
+            <ThemedText style={[styles.txAmount, { color: theme.primary }]}>{(r as any).currency || "USD"} {parseFloat(r.fare || "0").toFixed(2)}</ThemedText>
           </View>
         ))
       )}

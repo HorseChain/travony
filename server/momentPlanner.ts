@@ -28,10 +28,14 @@ import fs from "fs";
 import path from "path";
 import { and, eq } from "drizzle-orm";
 import { db } from "./db";
-import { scheduledArrivals } from "@shared/schema";
+import { scheduledArrivals, hubs as hubsTable } from "@shared/schema";
 import { storage } from "./storage";
 import { calculateOptimalPrice } from "./aiEngine";
-import { detectRegionFromCoordinates } from "./regionService";
+import {
+  detectRegionFromCoordinates,
+  detectRegionFromCoordinatesWithFallback,
+  getRegionByCode,
+} from "./regionService";
 import { serverFeatureEnabled } from "./featureFlags";
 import * as brain from "./bookingBrain";
 import {
@@ -688,6 +692,179 @@ momentRouter.post("/api/moment/book", async (req, res) => {
     console.error("[moment] book error:", err);
     res.status(500).json({ error: "Something went wrong — try again" });
   }
+});
+
+// ---------------------------------------------------------------------------
+// GMP-1 arrival moment for the web chat (same engine as the schedule_arrival_moment agent tool).
+// Destinations are Travony hubs (airports, malls, universities, mosques): the engine needs a known venue.
+// ---------------------------------------------------------------------------
+
+const ARRIVAL_PLACE_TYPES = ["airport", "mall", "university", "mosque", "office"];
+
+momentRouter.get("/api/moment/reverse-geocode", async (req, res) => {
+  if (!rateLimit(req, res, "reverse-geocode", 30)) return;
+  const lat = Number(req.query.lat), lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return res.status(400).json({ error: "Valid lat and lng coordinates are required." });
+  }
+  try {
+    const [address, driversNearby] = await Promise.all([
+      brain.reverseGeocodePoint(lat, lng).catch(() => null),
+      storage.getAvailableDriversCount(lat, lng, 35).catch(() => 0),
+    ]);
+    const detected = detectRegionFromCoordinatesWithFallback(lat, lng);
+    const region = await getRegionByCode(detected.regionCode).catch(() => null);
+    res.json({
+      address: address || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+      lat,
+      lng,
+      regionCode: detected.regionCode,
+      currency: region?.currency || "USD",
+      isConfiguredRegion: detected.isConfiguredRegion,
+      localDriversNearby: driversNearby,
+    });
+  } catch (err: any) {
+    console.error("[moment] reverse-geocode error:", err);
+    res.status(500).json({ error: "Couldn't detect place name" });
+  }
+});
+
+momentRouter.get("/api/moment/geocode", async (req, res) => {
+  if (!rateLimit(req, res, "geocode", 30)) return;
+  const q = String(req.query.q || "").trim().slice(0, 100);
+  if (q.length < 2) return res.json({ places: [] });
+  const lat = Number(req.query.lat), lng = Number(req.query.lng);
+  const near = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : undefined;
+  try {
+    const found = await brain.searchPlaces(q, near, 5);
+    res.json({ places: found.map((p) => ({ address: p.address, lat: p.lat, lng: p.lng })) });
+  } catch (err: any) {
+    console.error("[moment] geocode error:", err);
+    res.status(500).json({ error: "Place search is unavailable right now" });
+  }
+});
+
+momentRouter.get("/api/moment/places", async (req, res) => {
+  if (!rateLimit(req, res, "places", 60)) return;
+  try {
+    const type = String(req.query.type || "").toLowerCase();
+    const q = String(req.query.q || "").trim().slice(0, 80);
+    const qLower = q.toLowerCase();
+    const worldwide = req.query.worldwide === "1" || req.query.worldwide === "true";
+    const lat = Number(req.query.lat), lng = Number(req.query.lng);
+    const near = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : undefined;
+
+    const rows = await db.select({ id: hubsTable.id, name: hubsTable.name, type: hubsTable.type, lat: hubsTable.lat, lng: hubsTable.lng })
+      .from(hubsTable).where(eq(hubsTable.status, "active"));
+    const hubList = rows
+      .filter((h) => ARRIVAL_PLACE_TYPES.includes(h.type as string) && (!type || h.type === type) && (!qLower || h.name.toLowerCase().includes(qLower)))
+      .map((h) => {
+        const hLat = Number(h.lat), hLng = Number(h.lng);
+        const distanceKm = near ? Math.round(distanceKmBetween(near.lat, near.lng, hLat, hLng) * 10) / 10 : null;
+        return { id: h.id as string | null, name: h.name, type: h.type as string, lat: hLat, lng: hLng, distanceKm, source: "hub" as const };
+      })
+      .sort((a, b) => {
+        if (a.distanceKm != null && b.distanceKm != null) return a.distanceKm - b.distanceKm;
+        return a.name.localeCompare(b.name);
+      })
+      .slice(0, 40);
+
+    const places: Array<{ id: string | null; name: string; type: string; lat: number; lng: number; distanceKm: number | null; source: "hub" | "worldwide" }> = [...hubList];
+
+    if (q.length >= 2 && (worldwide || hubList.length < 5)) {
+      const searchQ = type === "airport" && !/airport/i.test(q) ? `${q} airport` : q;
+      const globalHits = await brain.searchPlaces(searchQ, near, 6).catch(() => []);
+      for (const hit of globalHits) {
+        const dup = places.some((p) => distanceKmBetween(p.lat, p.lng, hit.lat, hit.lng) < 0.5);
+        if (dup) continue;
+        const distanceKm = near ? Math.round(distanceKmBetween(near.lat, near.lng, hit.lat, hit.lng) * 10) / 10 : null;
+        places.push({
+          id: null,
+          name: hit.address,
+          type: type && ARRIVAL_PLACE_TYPES.includes(type) ? type : "office",
+          lat: hit.lat,
+          lng: hit.lng,
+          distanceKm,
+          source: "worldwide",
+        });
+      }
+    }
+
+    res.json({ places });
+  } catch (err: any) {
+    console.error("[moment] places error:", err);
+    res.status(500).json({ error: "Couldn't load places" });
+  }
+});
+
+async function planForWeb(body: any) {
+  const { planArrivalMoment } = await import("./arrivalMoment"); // dynamic: arrivalMoment imports this file
+  const origin = body?.origin;
+  const profile: Record<string, any> = body?.profile && typeof body.profile === "object" ? { ...body.profile } : {};
+  if (body?.tzOffsetMinutes !== undefined && Number.isFinite(Number(body.tzOffsetMinutes)) && profile.tz_offset_minutes === undefined) {
+    profile.tz_offset_minutes = parseTz(body.tzOffsetMinutes);
+  }
+  const plan = await planArrivalMoment({
+    destination_entity_id: body?.destinationId || undefined,
+    destination: body?.destination && typeof body.destination === "object" ? body.destination : undefined,
+    deadline_iso8601: body?.deadline,
+    origin_lat_lng: origin ? { lat: Number(origin.lat), lng: Number(origin.lng) } : undefined,
+    buffer_profile: profile,
+  });
+  return plan;
+}
+
+async function webArrivalError(err: any, res: any) {
+  const { ArrivalMomentError } = await import("./arrivalMoment");
+  if (err instanceof ArrivalMomentError) return res.status(err.httpStatus || 400).json({ error: err.message, code: err.code });
+  console.error("[moment] arrival error:", err);
+  return res.status(500).json({ error: "Couldn't plan that — try again" });
+}
+
+momentRouter.post("/api/moment/arrival-plan", async (req, res) => {
+  if (!rateLimit(req, res, "arrival-plan", 30)) return;
+  if (!serverFeatureEnabled("onTimeArrivals")) return schedulingOff(res);
+  try {
+    const { _internal, ...visible } = await planForWeb(req.body);
+    res.json(visible);
+  } catch (err: any) { webArrivalError(err, res); }
+});
+
+momentRouter.post("/api/moment/arrival-book", async (req, res) => {
+  const ip = callerIp(req);
+  if (!bumpWindow(`moment-arrival-book:${ip}`, 5, 60_000)) return res.status(429).json({ error: "Too many requests — give it a minute" });
+  if (!serverFeatureEnabled("onTimeArrivals")) return schedulingOff(res);
+  try {
+    const token = String(req.headers.authorization || "").split(" ")[1] || "";
+    const session = token ? await storage.getSession(token) : null;
+    const user = session && new Date() <= session.expiresAt ? await storage.getUser(session.userId) : null;
+    if (!user) return res.status(401).json({ error: "Sign in to lock a pickup and price.", code: "sign_in_required" });
+
+    const { _internal, ...visible } = await planForWeb(req.body);
+    const quoted = Number(req.body?.quotedFare);
+    if (!Number.isFinite(quoted) || Math.abs(quoted - visible.locked_fare.amount) > 0.001) {
+      return res.status(409).json({ error: "The price changed.", code: "quote_changed", plan: visible });
+    }
+    const active = await db.select({ id: scheduledArrivals.id }).from(scheduledArrivals)
+      .where(and(eq(scheduledArrivals.userId, user.id), eq(scheduledArrivals.status, "active")));
+    if (active.length >= MAX_ACTIVE_PER_GUEST) return res.status(429).json({ error: `You already have ${MAX_ACTIVE_PER_GUEST} upcoming arrivals — one has to happen first` });
+
+    const venue = _internal.venue;
+    const category = venue === "airport" ? "airport" : venue === "university" ? "university" : venue === "mall" ? "mall" : "other";
+    const origin = _internal.origin;
+    const originAddress = String(req.body?.origin?.address || "Current location").slice(0, 300);
+    const [created] = await db.insert(scheduledArrivals).values({
+      userId: user.id, label: `Arrive at ${visible.destination.name}`.slice(0, 80), category,
+      hubId: visible.destination.entity_id || null, destAddress: visible.destination.name.slice(0, 300),
+      destLat: String(_internal.dest.lat), destLng: String(_internal.dest.lng),
+      pickupAddress: originAddress, pickupLat: String(origin.lat), pickupLng: String(origin.lng),
+      mode: "once", arriveAtUtc: new Date(visible.effective_deadline_iso8601),
+      tzOffsetMinutes: Number.isFinite(visible.tz_offset_minutes) ? visible.tz_offset_minutes : 0,
+      bufferMinutes: _internal.bufferMinutes, status: "active",
+      lockedFare: visible.locked_fare.amount.toFixed(2), lockedCurrency: visible.locked_fare.currency, momentKind: venue,
+    } as any).returning({ id: scheduledArrivals.id });
+    res.status(201).json({ success: true, bookingId: created.id, plan: { ...visible, locked_fare: { ...visible.locked_fare, locked: true } } });
+  } catch (err: any) { webArrivalError(err, res); }
 });
 
 momentRouter.post("/api/moment/parse", async (req, res) => {

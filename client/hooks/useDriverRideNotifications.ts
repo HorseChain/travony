@@ -15,6 +15,7 @@ interface PendingRide {
   pickupAddress?: string;
   dropoffAddress?: string;
   estimatedFare?: string;
+  currency?: string | null;
 }
 
 /**
@@ -76,7 +77,7 @@ export function useDriverRideNotifications() {
       const route = `${ride.pickupAddress || "Pickup"} → ${
         ride.dropoffAddress || "Drop-off"
       }`;
-      const fare = ride.estimatedFare ? ` · AED ${ride.estimatedFare}` : "";
+      const fare = ride.estimatedFare ? ` · ${ride.currency || "USD"} ${ride.estimatedFare}` : "";
       presentLocalNotification("New ride request", `${route}${fare}`, {
         type: "ride_request",
         rideId: ride.id,

@@ -8,6 +8,10 @@ import {
   exchangeRates,
 } from "@shared/schema";
 import { isCoordinateInSyria } from "@shared/syriaLocationData";
+import {
+  detectRegionFromCoordinates,
+  detectRegionFromCoordinatesWithFallback,
+} from "@shared/regionDetect";
 import { eq, and, asc, desc } from "drizzle-orm";
 
 export interface RegionConfig {
@@ -563,23 +567,44 @@ export async function getRegionalDiscoveryFareEstimate(
   };
 }
 
-// Authoritative server-side region detection from coordinates. Mirrors the
-// client ranges so the backend — not client input — decides which market's
-// fee/currency a ride settles under (prevents spoofing BD's 5% fee on non-BD rides).
-export function detectRegionFromCoordinates(lat: number, lng: number): string {
-  if (isCoordinateInSyria(lat, lng)) return "SY";
-  if (lat >= 22.5 && lat <= 26.5 && lng >= 88.0 && lng <= 92.5) return "BD";
-  if (lat >= 6.0 && lat <= 35.5 && lng >= 68.0 && lng <= 97.5) return "IN";
-  if (lat >= 23.5 && lat <= 37.0 && lng >= 60.5 && lng <= 77.5) return "PK";
-  if (lat >= 22.0 && lat <= 26.5 && lng >= 51.0 && lng <= 56.5) return "AE";
-  if (lat >= 5.5 && lat <= 21.0 && lng >= 97.0 && lng <= 106.0) return "TH";
-  if (lat >= 4.5 && lat <= 20.5 && lng >= 95.0 && lng <= 141.5) return "ID";
-  if (lat >= 8.0 && lat <= 22.0 && lng >= 102.0 && lng <= 110.0) return "VN";
-  if (lat >= 4.5 && lat <= 21.0 && lng >= 116.5 && lng <= 127.0) return "PH";
-  if (lat >= 4.0 && lat <= 14.5 && lng >= 2.5 && lng <= 15.0) return "NG";
-  if (lat >= -4.5 && lat <= 5.5 && lng >= 33.5 && lng <= 42.0) return "KE";
-  return "AE";
+const REGION_TIMEZONE_MAP: Record<string, string> = {
+  ...Object.fromEntries(DEFAULT_REGIONS.map((r) => [r.code, r.timezone])),
+  SA: "Asia/Riyadh",
+  KW: "Asia/Kuwait",
+  BH: "Asia/Bahrain",
+  QA: "Asia/Qatar",
+  OM: "Asia/Muscat",
+};
+
+/** Compute UTC offset in minutes for an IANA timezone at a given instant (handles DST). */
+export function ianaTimezoneOffsetMinutes(timeZone: string, at: Date = new Date()): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(at);
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+    const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+    return Math.round((asUtc - at.getTime()) / 60_000);
+  } catch {
+    return null;
+  }
 }
+
+export function getTimezoneOffsetMinutesForRegion(regionCode: string, at: Date = new Date()): number | null {
+  const base = String(regionCode || "").split("-")[0].toUpperCase();
+  const tz = REGION_TIMEZONE_MAP[base];
+  if (!tz) return null;
+  return ianaTimezoneOffsetMinutes(tz, at);
+}
+
+export { detectRegionFromCoordinates, detectRegionFromCoordinatesWithFallback };
 
 export async function detectRegionFromPhone(phone: string): Promise<string> {
   const allRegions = await db.select().from(regions).where(eq(regions.isActive, true));

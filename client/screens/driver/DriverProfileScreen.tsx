@@ -18,6 +18,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Colors, Spacing, Typography, BorderRadius } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
 import { DriverProfileStackParamList } from "@/navigation/driver/DriverProfileStackNavigator";
+import { getDefaultCurrencyForRegion } from "@shared/regionDetect";
 
 interface MenuItem {
   icon: keyof typeof Ionicons.glyphMap;
@@ -266,7 +267,7 @@ export default function DriverProfileScreen() {
           <View style={[styles.statDivider, { backgroundColor: theme.border }]} />
           <View style={styles.statItem}>
             <ThemedText style={[styles.statValue, { color: Colors.travonyGreen }]}>
-              AED {driverData?.totalEarnings || "0.00"}
+              {getDefaultCurrencyForRegion((user as any)?.regionCode)} {driverData?.totalEarnings || "0.00"}
             </ThemedText>
             <ThemedText style={[styles.statLabel, { color: theme.textSecondary }]}>
               Vehicle Contribution (Year)
@@ -277,7 +278,7 @@ export default function DriverProfileScreen() {
         <View style={[styles.statsCard, { backgroundColor: theme.backgroundElevated }]}>
           <View style={styles.statItem}>
             <ThemedText style={[styles.statValue, { color: Colors.travonyGreen }]}>
-              AED {driverData?.totalEarnings || "0.00"}
+              {getDefaultCurrencyForRegion((user as any)?.regionCode)} {driverData?.totalEarnings || "0.00"}
             </ThemedText>
             <ThemedText style={[styles.statLabel, { color: theme.textSecondary }]}>
               Lifetime Yield

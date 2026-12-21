@@ -483,7 +483,7 @@
           <span class="tool-scope">arrivals:write</span>
         </div>
       </div>
-      <p class="tool-desc">Schedule a ride so the rider <em>arrives</em> by a given time (airport, class, meeting). A driver is dispatched ahead of time. Idempotent. Arrival must be 20 minutes to 7 days away; scheduled spend counts toward the daily cap. Returns <code>FEATURE_OFF</code> if the on-time arrivals engine is switched off on the server.</p>
+      <p class="tool-desc">Schedule a ride so the rider <em>arrives</em> by a given time (airport, class, meeting). A driver is dispatched ahead of time. Idempotent. <strong>New shape:</strong> pass <code>destination_entity_id</code> (a hub id), <code>deadline_iso8601</code>, <code>origin_lat_lng</code> and an optional <code>buffer_profile</code> (airport, mosque, university, mall, office) to get the plan: <code>recommended_pickup</code>, <code>latest_safe_pickup</code>, every buffer part with how it was computed, a <code>confidence_score</code> with its inputs, and the fare in local currency. The variance buffer uses real completed-trip data once there are enough similar trips, otherwise a labelled default; <code>variance_source</code> says which (<code>empirical_p95</code> or <code>default_fallback</code>). Live traffic and live airport congestion are not used. Add <code>rider_phone</code> and <code>idempotency_key</code> to also schedule the ride and lock the fare. The old fields keep working. Arrival must be 20 minutes to 7 days away; scheduled spend counts toward the daily cap. Returns <code>FEATURE_OFF</code> if the on-time arrivals engine is switched off on the server.</p>
     </div>
 
     <div class="tool-card">
@@ -598,6 +598,34 @@
 </section>
 
 <!-- PARTNERS, VOUCHERS, HUBS + EXAMPLES -->
+<section id="federation">
+  <div class="section-label">GMP-1 Federation</div>
+  <div class="section-title">Quote, book and follow a trip with three endpoints</div>
+  <div class="section-desc">
+    Same API key, scopes, plan quotas and rate limits as everything else. Every trip also gets a hash-chained, signed state history you can check, and settled trips go into Merkle batches (every 100 trips or 5 minutes) with a public proof. Fares are in local currency. Tips go 100% to the driver. On integrator trips the 10% fee is split 7% Travony / 3% you; AI-agent partner bookings stay 5%.
+  </div>
+  <div class="code-pair">
+    <div class="code-section">
+      <div class="code-header"><span class="code-label">POST /api/v1/intent/quote (pricing:read)</span></div>
+<pre>{ "pickup": { "lat": 25.2048, "lng": 55.2708 },
+  "dropoff": { "lat": 25.2532, "lng": 55.3657 } }
+// returns quote_id, fare, split, signature, expires_at (60 s, single use)</pre>
+    </div>
+    <div class="code-section">
+      <div class="code-header"><span class="code-label">POST /api/v1/dispatch/book (rides:write)</span></div>
+<pre>{ "quote_id": "...", "idempotency_key": "kiosk-88-0001",
+  "rider": { "phone": "+971501234567" } }
+// 410 QUOTE_EXPIRED, 409 QUOTE_ALREADY_USED</pre>
+    </div>
+    <div class="code-section">
+      <div class="code-header"><span class="code-label">POST /api/v1/webhooks/subscribe (rides:read)</span></div>
+<pre>{ "url": "https://example.com/hooks/travony",
+  "events": ["trip.state_changed", "trip.telemetry", "trip.arrival"] }
+// deliveries are HMAC-signed and retried; GET /api/v1/trips/:id shows the chain check</pre>
+    </div>
+  </div>
+</section>
+
 <section id="partners">
   <div class="section-label">Earn &amp; Embed</div>
   <div class="section-title">Partner portal, vouchers and hub links</div>
@@ -617,6 +645,16 @@
     "riderPhone":  "+971501234567",
     "category":    "airport",
     "idempotencyKey": "trip-4471-arrival"
+  } }</pre>
+    </div>
+    <div class="code-section">
+      <div class="code-header"><span class="code-label">schedule_arrival_moment — plan from a hub</span><button class="copy-btn" onclick="copyCode(this,'ex-arrival2')">Copy</button></div>
+<pre id="ex-arrival2">{ "name": "schedule_arrival_moment",
+  "arguments": {
+    "destination_entity_id": "&lt;hub id from /api/openclaw/hubs/browse&gt;",
+    "deadline_iso8601": "2026-12-21T08:30:00+04:00",
+    "origin_lat_lng": "25.2048,55.2708",
+    "buffer_profile": { "venue_type": "airport", "flight_type": "international", "baggage": true }
   } }</pre>
     </div>
     <div class="code-section">

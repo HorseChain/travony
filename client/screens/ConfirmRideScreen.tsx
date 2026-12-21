@@ -119,7 +119,7 @@ export default function ConfirmRideScreen() {
   });
 
   const walletBalance = parseFloat(walletData?.balance || "0");
-  const currency = aiPricing?.currency || "AED";
+  const currency = aiPricing?.currency || "USD";
 
   const calculateFare = (vehicle: VehicleType) => {
     if (aiPricing && vehicle.type === selectedVehicle.type) {

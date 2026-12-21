@@ -23,6 +23,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/query-client";
 import { Typography, Colors, Spacing, BorderRadius } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
+import { getDefaultCurrencyForRegion } from "@shared/regionDetect";
 
 interface VehicleIdentity {
   id: string;
@@ -292,7 +293,7 @@ export default function VehicleWalletScreen() {
     },
   });
 
-  const currency = agent?.currency || "AED";
+  const currency = agent?.currency || getDefaultCurrencyForRegion((user as any)?.regionCode);
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);

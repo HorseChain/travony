@@ -418,6 +418,10 @@ router.post("/api/rides/:id/bids/:bidId/accept", async (req: any, res) => {
 
     // Atomic claim — exactly one winner even if the driver simultaneously
     // taps Accept on the asking price.
+    const zoneGate = await (await import("./zoneCompliance")).driverMayTakeRide({ ...ride, estimatedFare: String(agreed) }, bid.driverId);
+    if (!zoneGate.allowed) {
+      return res.status(409).json({ message: zoneGate.message, code: "ZONE_RULES_NOT_MET" });
+    }
     const claimed = await storage.claimPendingRide(ride.id, bid.driverId);
     if (!claimed) {
       return res.status(409).json({ message: "This ride was just taken. Please book again." });

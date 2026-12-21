@@ -706,11 +706,15 @@ export class DatabaseStorage implements IStorage {
   async createRide(data: Partial<Ride>): Promise<Ride> {
     const otp = Math.floor(1000 + Math.random() * 9000).toString();
     const [ride] = await db.insert(rides).values({ ...data, otp } as any).returning();
+    import("./tripKernel").then((m) => m.syncTripStateSoon(ride?.id)).catch(() => {});
     return ride;
   }
 
   async updateRide(id: string, data: Partial<Ride>): Promise<Ride | undefined> {
     const [ride] = await db.update(rides).set({ ...data, updatedAt: new Date() }).where(eq(rides.id, id)).returning();
+    if (ride && ((data as any).status !== undefined || (data as any).driverId !== undefined)) {
+      import("./tripKernel").then((m) => m.syncTripStateSoon(id)).catch(() => {});
+    }
     return ride || undefined;
   }
 

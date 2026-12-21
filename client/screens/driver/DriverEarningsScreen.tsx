@@ -18,6 +18,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Colors, Spacing, Typography, BorderRadius } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
 import { apiRequest } from "@/lib/query-client";
+import { getDefaultCurrencyForRegion } from "@shared/regionDetect";
 
 interface Driver {
   id: string;
@@ -88,6 +89,7 @@ export default function DriverEarningsScreen() {
   });
 
   const driverId = driverData?.id;
+  const localCurrency = getDefaultCurrencyForRegion((user as any)?.regionCode);
 
   const { data: walletData, isLoading } = useQuery<WalletData>({
     queryKey: ["/api/drivers", driverId, "wallet"],
@@ -177,7 +179,7 @@ export default function DriverEarningsScreen() {
       return;
     }
     if (amount < 50) {
-      Alert.alert("Error", "Minimum withdrawal amount is AED 50");
+      Alert.alert("Error", `Minimum withdrawal amount is ${localCurrency} 50`);
       return;
     }
     
@@ -270,7 +272,7 @@ export default function DriverEarningsScreen() {
       </View>
       <View style={styles.earningAmounts}>
         <ThemedText style={[styles.earningsAmount, { color: item.type === "withdrawal" ? theme.error : Colors.travonyGreen }]}>
-          {item.type === "withdrawal" ? "-" : "+"}AED {item.amount}
+          {item.type === "withdrawal" ? "-" : "+"}{(item as any).currency || localCurrency} {item.amount}
         </ThemedText>
         <ThemedText style={[styles.statusText, { 
           color: item.status === "completed" ? Colors.travonyGreen : theme.warning 
@@ -309,7 +311,7 @@ export default function DriverEarningsScreen() {
             >
               <View style={styles.balanceSection}>
                 <ThemedText style={styles.balanceLabel}>Asset Balance</ThemedText>
-                <ThemedText style={styles.balanceAmount}>AED {balance.toFixed(2)}</ThemedText>
+                <ThemedText style={styles.balanceAmount}>{localCurrency} {balance.toFixed(2)}</ThemedText>
                 <Pressable
                   style={styles.withdrawButton}
                   onPress={() => setWithdrawModalVisible(true)}
@@ -329,13 +331,13 @@ export default function DriverEarningsScreen() {
                 <View style={styles.statDivider} />
                 <View style={styles.statItem}>
                   <Ionicons name="cash-outline" size={20} color="rgba(255,255,255,0.8)" />
-                  <ThemedText style={styles.statValue}>AED {todayEarnings.toFixed(0)}</ThemedText>
+                  <ThemedText style={styles.statValue}>{localCurrency} {todayEarnings.toFixed(0)}</ThemedText>
                   <ThemedText style={styles.statLabel}>Today Yield</ThemedText>
                 </View>
                 <View style={styles.statDivider} />
                 <View style={styles.statItem}>
                   <Ionicons name="trending-up-outline" size={20} color="rgba(255,255,255,0.8)" />
-                  <ThemedText style={styles.statValue}>AED {totalEarnings.toFixed(0)}</ThemedText>
+                  <ThemedText style={styles.statValue}>{localCurrency} {totalEarnings.toFixed(0)}</ThemedText>
                   <ThemedText style={styles.statLabel}>Total Yield</ThemedText>
                 </View>
               </View>
@@ -452,12 +454,12 @@ export default function DriverEarningsScreen() {
                 Asset Balance
               </ThemedText>
               <ThemedText style={[styles.availableAmount, { color: Colors.travonyGreen }]}>
-                AED {balance.toFixed(2)}
+                {localCurrency} {balance.toFixed(2)}
               </ThemedText>
             </View>
 
             <ThemedText style={[styles.modalLabel, { color: theme.textSecondary }]}>
-              Enter withdrawal amount (AED)
+              Enter withdrawal amount ({localCurrency})
             </ThemedText>
             <TextInput
               style={[styles.amountInput, {
@@ -473,7 +475,7 @@ export default function DriverEarningsScreen() {
             />
 
             <ThemedText style={[styles.minNote, { color: theme.textMuted }]}>
-              Minimum withdrawal: AED 50
+              Minimum withdrawal: {localCurrency} 50
             </ThemedText>
 
             <Pressable

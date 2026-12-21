@@ -31,6 +31,7 @@ import { RideTermsCard, hasRideTerms } from "@/components/driver/RideTermsCard";
 import { recordCheckpoint, queueStatusUpdate, flushTripQueue } from "@/lib/tripCheckpoints";
 import { ApiError } from "@/lib/query-client";
 import { useLiteMode, litePollMs } from "@/hooks/useLiteMode";
+import { getDefaultCurrencyForRegion } from "@shared/regionDetect";
 
 type NavigationProp = NativeStackNavigationProp<DriverHomeStackParamList>;
 type RouteProps = RouteProp<DriverHomeStackParamList, "DriverActiveRide">;
@@ -317,6 +318,20 @@ export default function DriverActiveRideScreen() {
   }));
 
   const rideStatus = offlineStatus ?? ride?.status;
+  const rideCurrency = ride?.currency || getDefaultCurrencyForRegion((user as any)?.regionCode);
+
+  // GMP-1 Fare Guardian: record periodic device-signed GPS checkpoints while
+  // the trip is underway so route integrity is proven offline-first without
+  // ever blocking the driver.
+  useEffect(() => {
+    if (!validRideId || (rideStatus !== "started" && rideStatus !== "in_progress")) return;
+    const id = setInterval(() => {
+      recordCheckpoint(validRideId, "point")
+        .then(() => flushTripQueue())
+        .catch(() => {});
+    }, 45_000);
+    return () => clearInterval(id);
+  }, [validRideId, rideStatus]);
 
   const getStatusInfo = () => {
     if (!ride) return { title: "Loading...", subtitle: "", action: "", nextStatus: null as RideStatus | null };
@@ -459,7 +474,7 @@ export default function DriverActiveRideScreen() {
       const fare = ride.actualFare || ride.estimatedFare || "0.00";
       Alert.alert(
         "Collect Cash Payment",
-        `Please collect AED ${fare} from the customer before completing the ride.`,
+        `Please collect ${rideCurrency} ${fare} from the customer before completing the ride.`,
         [
           { text: "Cancel", style: "cancel" },
           { text: "Cash Collected", onPress: () => updateStatusMutation.mutate("completed") },
@@ -633,7 +648,7 @@ export default function DriverActiveRideScreen() {
                       {leg.pickupAddress} → {leg.dropoffAddress}
                     </ThemedText>
                     <ThemedText style={[styles.sharedStopMeta, { color: theme.textMuted }]}>
-                      AED {leg.actualFare || leg.estimatedFare || "0.00"}
+                      {rideCurrency} {leg.actualFare || leg.estimatedFare || "0.00"}
                       {done ? " · Completed" : cancelled ? " · Cancelled" : isCurrent ? " · Current" : " · Waiting"}
                     </ThemedText>
                   </View>
@@ -696,7 +711,7 @@ export default function DriverActiveRideScreen() {
               <ThemedText style={styles.customerName} numberOfLines={1}>{ride.customer?.name || "Customer"}</ThemedText>
               <View style={{ flexDirection: "row", alignItems: "center", gap: Spacing.sm }}>
                 <ThemedText style={[styles.fareAmount, { color: Colors.travonyGreen }]}>
-                  AED {ride.estimatedFare || "0.00"}
+                  {rideCurrency} {ride.estimatedFare || "0.00"}
                 </ThemedText>
                 {ride.paymentMethod === "cash" ? (
                   <View style={[styles.paymentBadge, { backgroundColor: theme.warning + "20" }]}>
@@ -802,9 +817,9 @@ export default function DriverActiveRideScreen() {
       {showEarningsFlash ? (
         <Animated.View style={[styles.earningsFlash, earningsFlashStyle]}>
           <View style={[styles.earningsFlashCard, { backgroundColor: Colors.travonyGreen }]}>
-            <ThemedText style={styles.earningsFlashFare}>AED {postRideFare} earned</ThemedText>
+            <ThemedText style={styles.earningsFlashFare}>{rideCurrency} {postRideFare} earned</ThemedText>
             {todayTotal ? (
-              <ThemedText style={styles.earningsFlashTotal}>Today: AED {todayTotal}</ThemedText>
+              <ThemedText style={styles.earningsFlashTotal}>Today: {rideCurrency} {todayTotal}</ThemedText>
             ) : null}
             {rideTruthScore !== null ? (
               <ThemedText style={styles.earningsFlashScore}>

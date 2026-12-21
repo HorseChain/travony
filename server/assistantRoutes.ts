@@ -294,6 +294,7 @@ export async function buildBookingCard(
     surgeMultiplier: Math.round(combinedMultiplier * 100) / 100,
     priceExplanation: pricing.priceExplanation,
     walletBalance,
+    licensedInsured: await (await import("./zoneCompliance")).licensedInsuredAt(pickup.lat, pickup.lng),
     confirmPayload: {
       pickupAddress: pickup.address,
       pickupLat: pickup.lat.toString(),

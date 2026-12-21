@@ -22,7 +22,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import {
   rides, rideSettlements, ledgerEntries, payments, walletTransactions, platformLedger,
-  agentBookings, settlementConfig, users, corridors, corridorBudgetEntries,
+  agentBookings, tripQuotes, settlementConfig, users, corridors, corridorBudgetEntries,
 } from "@shared/schema";
 import { getRegionByCode } from "./regionService";
 import { canonicalJson, signCanonicalString } from "./agentGateway";
@@ -35,7 +35,7 @@ export const LEDGER_SCHEMA = "travony.ledger.entry/1";
 export const GENESIS_HASH = "0".repeat(64);
 
 const LEDGER_CHAIN_LOCK = 894217411; // xact-scoped advisory lock serialising the chain head
-const PLATFORM_LEDGER_LOCK = 894217412;
+export const PLATFORM_LEDGER_LOCK = 894217412;
 
 // ---------------------------------------------------------------------------
 // Pure money helpers
@@ -62,19 +62,35 @@ export interface Split {
   platformMinor: number;
   feeBps: number;
   partnerBps: number;
+  /** Tip passed straight through to the driver (never part of the fee base). */
+  tipMinor?: number;
 }
 
-/** Deterministic split. driver + partner + platform === gross, always. */
-export function computeSplit(grossMinor: number, regionFeePercent: number, hasPartner: boolean): Split {
+/** GMP-1: an integrator takes 3 of the 10 fee points (7 treasury / 3 integrator), i.e. 30% of the fee. */
+export const INTEGRATOR_BPS_MAX = 300;
+
+export interface SplitOptions {
+  /** Trip came in through the GMP-1 federation API: split the fee 70/30 treasury/integrator. */
+  integrator?: boolean;
+  /** Tip already given on this trip, in minor units. Goes 100% to the driver. */
+  tipMinor?: number;
+}
+
+/** Deterministic split. driver + partner + platform === gross, always (tips are on top, 100% driver). */
+export function computeSplit(grossMinor: number, regionFeePercent: number, hasPartner: boolean, opts: SplitOptions = {}): Split {
   if (!Number.isInteger(grossMinor) || grossMinor < 0) throw new Error("grossMinor must be a non-negative integer");
   const regionBps = Math.round((Number.isFinite(regionFeePercent) ? regionFeePercent : 10) * 100);
   const feeBps = Math.max(0, Math.min(regionBps, FEE_CAP_BPS));
   const feeMinor = Math.round((grossMinor * feeBps) / 10000);
-  const partnerBps = hasPartner ? Math.min(PARTNER_COMMISSION_BPS, Math.floor(feeBps / 2)) : 0;
-  const partnerMinor = hasPartner ? Math.min(feeMinor, Math.round((grossMinor * partnerBps) / 10000)) : 0;
+  const referrer = hasPartner || !!opts.integrator;
+  const partnerBps = !referrer ? 0 : opts.integrator && !hasPartner
+    ? Math.min(INTEGRATOR_BPS_MAX, Math.floor((feeBps * 3) / 10))
+    : Math.min(PARTNER_COMMISSION_BPS, Math.floor(feeBps / 2));
+  const partnerMinor = referrer ? Math.min(feeMinor, Math.round((grossMinor * partnerBps) / 10000)) : 0;
   const platformMinor = feeMinor - partnerMinor;
   const driverMinor = grossMinor - feeMinor;
-  return { grossMinor, driverMinor, partnerMinor, platformMinor, feeBps, partnerBps };
+  const tipMinor = Number.isInteger(opts.tipMinor) && (opts.tipMinor as number) > 0 ? (opts.tipMinor as number) : 0;
+  return { grossMinor, driverMinor, partnerMinor, platformMinor, feeBps, partnerBps, ...(tipMinor ? { tipMinor } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +122,7 @@ export function buildLedgerPayload(input: {
   split: Split; completedAt: Date; prevHash: string;
   corridor?: { rebateMinor: number; topupMinor: number };
   voucher?: { discountMinor: number };
+  channel?: string;
 }): LedgerPayload {
   const region = String(input.regionCode || "AE").toUpperCase();
   const [country, city] = region.split("-");
@@ -129,6 +146,8 @@ export function buildLedgerPayload(input: {
         }
       : {}),
     ...(input.voucher && input.voucher.discountMinor > 0 ? { sponsor_discount: minorToDecimal(input.voucher.discountMinor) } : {}),
+    ...(input.channel === "integrator" ? { channel: "integrator", treasury_payout: minorToDecimal(input.split.platformMinor), integrator_payout: minorToDecimal(input.split.partnerMinor) } : {}),
+    ...(input.split.tipMinor ? { tip_to_driver: minorToDecimal(input.split.tipMinor) } : {}),
   };
 }
 
@@ -206,9 +225,15 @@ export async function settleRide(rideId: string, opts: { source?: string; runHoo
     .from(agentBookings)
     .where(and(eq(agentBookings.rideId, ride.id), eq(agentBookings.status, "booked")))
     .limit(1);
-  const partnerKeyId = agentBooking?.keyId ?? null;
+  // GMP-1 integrator: a ride booked through POST /v1/dispatch/book carries the integrator's key on its quote row.
+  const [integratorQuote] = agentBooking
+    ? [undefined]
+    : await db.select({ keyId: tripQuotes.integratorKeyId }).from(tripQuotes).where(eq(tripQuotes.rideId, ride.id)).limit(1);
+  const integratorKeyId = integratorQuote?.keyId ?? null;
+  const partnerKeyId = agentBooking?.keyId ?? integratorKeyId ?? null;
+  const channel = agentBooking ? "partner" : integratorKeyId ? "integrator" : "direct";
 
-  const split = computeSplit(grossMinor, regionFeePercent, !!partnerKeyId);
+  const split = computeSplit(grossMinor, regionFeePercent, !!agentBooking, { integrator: !!integratorKeyId, tipMinor: toMinor((ride as any).tipAmount || "0") });
   const corridorTerms = ride.corridorId
     ? await corridorSettlementTerms(ride as any, fareMinor, split.driverMinor)
     : null;
@@ -237,7 +262,7 @@ export async function settleRide(rideId: string, opts: { source?: string; runHoo
         .values({
           rideId: ride.id,
           idempotencyKey: settlementKey(ride.id),
-          channel: partnerKeyId ? "partner" : "direct",
+          channel,
           partnerKeyId,
           currency,
           paymentMethod,
@@ -361,7 +386,7 @@ export async function settleRide(rideId: string, opts: { source?: string; runHoo
       const head = await tx.execute(sql`SELECT seq, hash FROM ledger_entries ORDER BY seq DESC LIMIT 1`);
       const prevHash = (head.rows[0] as any)?.hash ?? GENESIS_HASH;
       const seq = ((head.rows[0] as any)?.seq ?? 0) + 1;
-      const payload = buildLedgerPayload({ seq, rideId: ride.id, regionCode: ride.regionCode, currency, split, completedAt, prevHash, corridor: corridorTerms || undefined, voucher: voucher ? { discountMinor: voucherMinor } : undefined });
+      const payload = buildLedgerPayload({ seq, rideId: ride.id, regionCode: ride.regionCode, currency, split, completedAt, prevHash, corridor: corridorTerms || undefined, voucher: voucher ? { discountMinor: voucherMinor } : undefined, channel });
       const { canonical, hash } = hashLedgerPayload(payload);
       const [entry] = await tx.insert(ledgerEntries).values({
         seq, rideId: ride.id, idempotencyKey: settlementKey(ride.id), payload, canonical, hash, prevHash,
@@ -385,6 +410,7 @@ export async function settleRide(rideId: string, opts: { source?: string; runHoo
 
   if (!outcome) return { status: "already_settled" };
 
+  import("./tripKernel").then((m) => m.syncTripStateSoon(ride.id)).catch(() => {});
   console.log(`[Settlement] ride ${ride.id.slice(0, 8)} settled via ${opts.source || "unknown"}: gross ${gross} ${currency} → driver ${driverShare} / partner ${minorToDecimal(split.partnerMinor)} / platform ${platformFee}; ledger #${outcome.seq}`);
   if (opts.runHooks !== false) {
     runPostSettlementHooks(ride.id, split).catch((e) => console.error("[Settlement] post hooks error:", e?.message || e));

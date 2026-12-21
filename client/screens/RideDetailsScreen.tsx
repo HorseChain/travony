@@ -208,7 +208,7 @@ export default function RideDetailsScreen() {
             Estimated Fare
           </ThemedText>
           <ThemedText style={styles.detailValue}>
-            AED {ride.estimatedFare || "0.00"}
+            {(ride as any).currency || "USD"} {ride.estimatedFare || "0.00"}
           </ThemedText>
         </View>
         {ride.actualFare && (
@@ -216,92 +216,18 @@ export default function RideDetailsScreen() {
             <ThemedText style={[styles.detailLabel, { color: theme.textSecondary }]}>
               Actual Fare
             </ThemedText>
-            <ThemedText style={styles.detailValue}>AED {ride.actualFare}</ThemedText>
+            <ThemedText style={styles.detailValue}>{(ride as any).currency || "USD"} {ride.actualFare}</ThemedText>
           </View>
         )}
         <View style={[styles.totalRow, { borderTopColor: theme.border }]}>
           <ThemedText style={styles.totalLabel}>Total Paid</ThemedText>
           <ThemedText style={[styles.totalValue, { color: theme.primary }]}>
-            AED {ride.actualFare || ride.estimatedFare || "0.00"}
+            {(ride as any).currency || "USD"} {ride.actualFare || ride.estimatedFare || "0.00"}
           </ThemedText>
         </View>
       </Card>
 
       {ride.status === "completed" && <SignedReceiptCard rideId={ride.id} />}
-
-      {ride.status === "completed" && ride.blockchainHash && (
-        <Card style={styles.detailsCard}>
-          <View style={styles.blockchainHeader}>
-            <View style={[styles.blockchainIcon, { backgroundColor: theme.blockchain + "20" }]}>
-              <Ionicons name="shield-checkmark-outline" size={20} color={theme.blockchain} />
-            </View>
-            <ThemedText style={styles.cardTitle}>Blockchain Verified</ThemedText>
-          </View>
-          
-          <View style={styles.detailRow}>
-            <ThemedText style={[styles.detailLabel, { color: theme.textSecondary }]}>
-              Network
-            </ThemedText>
-            <ThemedText style={styles.detailValue}>Polygon Amoy</ThemedText>
-          </View>
-          
-          <View style={styles.detailRow}>
-            <ThemedText style={[styles.detailLabel, { color: theme.textSecondary }]}>
-              Platform Fee (10%)
-            </ThemedText>
-            <ThemedText style={styles.detailValue}>
-              AED {ride.platformFee || "0.00"}
-            </ThemedText>
-          </View>
-          
-          <View style={styles.detailRow}>
-            <ThemedText style={[styles.detailLabel, { color: theme.textSecondary }]}>
-              Driver Earnings (90%)
-            </ThemedText>
-            <ThemedText style={[styles.detailValue, { color: theme.primary }]}>
-              AED {ride.driverEarnings || "0.00"}
-            </ThemedText>
-          </View>
-          
-          <View style={styles.hashContainer}>
-            <ThemedText style={[styles.hashLabel, { color: theme.textSecondary }]}>
-              Ride Hash
-            </ThemedText>
-            <ThemedText style={[styles.hashValue, { color: theme.textMuted }]} numberOfLines={1}>
-              {ride.blockchainHash}
-            </ThemedText>
-          </View>
-          
-          {ride.blockchainTxHash && (
-            <View style={styles.hashContainer}>
-              <ThemedText style={[styles.hashLabel, { color: theme.textSecondary }]}>
-                Transaction
-              </ThemedText>
-              <ThemedText style={[styles.hashValue, { color: theme.textMuted }]} numberOfLines={1}>
-                {ride.blockchainTxHash}
-              </ThemedText>
-            </View>
-          )}
-          
-          <Pressable
-            style={({ pressed }) => [
-              styles.verifyButton,
-              { backgroundColor: theme.blockchain, opacity: pressed ? 0.8 : 1 },
-            ]}
-            onPress={() => {
-              const url = ride.blockchainTxHash
-                ? `https://amoy.polygonscan.com/tx/${ride.blockchainTxHash}`
-                : `https://amoy.polygonscan.com/address/0xA8C20314004FEA3bE339f73cE4E192eCAaA062Ec`;
-              Linking.openURL(url);
-            }}
-          >
-            <Ionicons name="open-outline" size={16} color={theme.textOnPrimary} />
-            <ThemedText style={styles.verifyButtonText}>
-              Verify on PolygonScan
-            </ThemedText>
-          </Pressable>
-        </Card>
-      )}
 
       {socialContext.data?.counterpart || ride.status === "completed" ? (
         <Card style={styles.detailsCard}>

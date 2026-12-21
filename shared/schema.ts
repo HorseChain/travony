@@ -1810,6 +1810,8 @@ export const agentWebhooks = pgTable("agent_webhooks", {
   failCount: integer("fail_count").default(0).notNull(),
   lastDeliveryAt: timestamp("last_delivery_at"),
   lastError: text("last_error"),
+  // GMP-1: event names this endpoint subscribed to (trip.state_changed, trip.telemetry, trip.arrival). Null = classic ride.* agent events.
+  events: text("events").array(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => ({
   keyIdx: index("agent_webhooks_key_idx").on(t.keyId),
@@ -3105,4 +3107,159 @@ export const hrsSettings = pgTable("hrs_settings", {
   key: varchar("key").primaryKey(),
   value: text("value").notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ---------------------------------------------------------------------------
+// GMP-1 mobility protocol
+// ---------------------------------------------------------------------------
+
+// Stage 1 trip kernel: append-only, hash-chained, signed trip events written
+// ALONGSIDE the existing ride status (rides.status is unchanged).
+export const tripEvents = pgTable("trip_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tripId: varchar("trip_id").notNull(), // = rides.id
+  seq: integer("seq").notNull(), // 1-based per trip
+  prevState: varchar("prev_state", { length: 40 }),
+  newState: varchar("new_state", { length: 40 }).notNull(),
+  prevStateHash: varchar("prev_state_hash", { length: 64 }).notNull(), // hash of the previous event ("0"*64 for the first)
+  eventHash: varchar("event_hash", { length: 64 }).notNull(), // sha256 over the canonical event incl. prevStateHash
+  timestampUtc: timestamp("timestamp_utc").notNull(),
+  actorDid: varchar("actor_did", { length: 160 }).notNull(),
+  payload: jsonb("payload").notNull().default(sql`'{}'::jsonb`),
+  canonical: text("canonical").notNull(),
+  signature: text("signature").notNull(), // base64 Ed25519 over the event hash
+}, (t) => [
+  uniqueIndex("trip_events_trip_seq").on(t.tripId, t.seq),
+  index("trip_events_trip_idx").on(t.tripId),
+]);
+export type TripEventRow = typeof tripEvents.$inferSelect;
+
+// Rejected transitions are logged here (never written to the chain).
+export const tripRejectedTransitions = pgTable("trip_rejected_transitions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tripId: varchar("trip_id").notNull(),
+  fromState: varchar("from_state", { length: 40 }),
+  toState: varchar("to_state", { length: 40 }).notNull(),
+  reason: text("reason").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("trip_rejected_trip_idx").on(t.tripId)]);
+
+// Signed compliance results (Stage 1 requires one before MATCHED; Stage 3 fills it for enforced zones).
+export const complianceAttestations = pgTable("compliance_attestations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tripId: varchar("trip_id").notNull(),
+  driverId: varchar("driver_id"),
+  zoneId: varchar("zone_id"),
+  adapter: varchar("adapter", { length: 32 }).notNull(), // default | zone
+  result: varchar("result", { length: 16 }).notNull(), // pass | fail
+  inputs: jsonb("inputs").notNull(),
+  reasons: jsonb("reasons").notNull(),
+  canonical: text("canonical").notNull(),
+  signature: text("signature").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("compliance_attest_trip_driver").on(t.tripId, t.driverId),
+  index("compliance_attest_trip_idx").on(t.tripId),
+]);
+
+// Single-use, 60-second price locks for POST /v1/intent/quote -> /v1/dispatch/book.
+export const tripQuotes = pgTable("trip_quotes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  keyId: varchar("key_id").notNull(),
+  pickupLat: text("pickup_lat").notNull(),
+  pickupLng: text("pickup_lng").notNull(),
+  dropoffLat: text("dropoff_lat").notNull(),
+  dropoffLng: text("dropoff_lng").notNull(),
+  serviceTypeId: varchar("service_type_id", { length: 40 }).notNull(),
+  fareMinor: integer("fare_minor").notNull(),
+  currency: varchar("currency", { length: 8 }).notNull(),
+  split: jsonb("split").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  consumedAt: timestamp("consumed_at"),
+  rideId: varchar("ride_id"),
+  integratorKeyId: varchar("integrator_key_id"),
+  idempotencyKey: varchar("idempotency_key", { length: 128 }),
+  signature: text("signature").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("trip_quotes_key_idx").on(t.keyId, t.createdAt), index("trip_quotes_ride_idx").on(t.rideId)]);
+
+// Merkle batches over settled ledger entries (every 100 trips or 300 s).
+export const merkleBatches = pgTable("merkle_batches", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  batchNo: integer("batch_no").notNull().unique(),
+  fromSeq: integer("from_seq").notNull(),
+  toSeq: integer("to_seq").notNull(),
+  leafCount: integer("leaf_count").notNull(),
+  root: varchar("root", { length: 64 }).notNull(),
+  prevBatchHash: varchar("prev_batch_hash", { length: 64 }).notNull(),
+  batchHash: varchar("batch_hash", { length: 64 }).notNull(), // sha256(prevBatchHash|batchNo|fromSeq|toSeq|root)
+  anchorChain: varchar("anchor_chain", { length: 32 }),
+  anchorStatus: varchar("anchor_status", { length: 16 }).notNull().default("none"), // none | sending | pending | confirmed | covered
+  anchorTxHash: varchar("anchor_tx_hash", { length: 66 }),
+  anchorBlock: integer("anchor_block"),
+  coveredByBatch: integer("covered_by_batch"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export const merkleLeaves = pgTable("merkle_leaves", {
+  ledgerSeq: integer("ledger_seq").primaryKey(),
+  batchNo: integer("batch_no").notNull(),
+  leafIndex: integer("leaf_index").notNull(),
+  leafHash: varchar("leaf_hash", { length: 64 }).notNull(), // the ledger entry hash
+  proof: jsonb("proof").notNull(), // [{ position: "left"|"right", hash }]
+}, (t) => [index("merkle_leaves_batch_idx").on(t.batchNo), index("merkle_leaves_hash_idx").on(t.leafHash)]);
+
+// Stage 3: zone rules (H3 cells). Nothing is pre-filled; an admin enters these from the regulator's documents.
+export const complianceZones = pgTable("compliance_zones", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  h3Resolution: integer("h3_resolution").notNull().default(7),
+  h3Cells: text("h3_cells").array().notNull(),
+  permitRequired: boolean("permit_required").notNull().default(false),
+  minFarePerKm: decimal("min_fare_per_km", { precision: 10, scale: 2 }),
+  maxFarePerKm: decimal("max_fare_per_km", { precision: 10, scale: 2 }),
+  minTariffMinor: integer("min_tariff_minor"), // whole-trip fare limits in minor units (fils/cents)
+  maxTariffMinor: integer("max_tariff_minor"),
+  currency: varchar("currency", { length: 8 }),
+  insuranceRequired: boolean("insurance_required").notNull().default(false),
+  enforced: boolean("enforced").notNull().default(false),
+  sourceNote: text("source_note"), // where the rule came from (regulator document)
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+export const driverPermits = pgTable("driver_permits", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  driverId: varchar("driver_id").notNull(),
+  zoneId: varchar("zone_id"), // null = valid in every zone
+  permitHash: varchar("permit_hash", { length: 64 }).notNull(), // sha256 of the permit number; the number itself is never stored
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("driver_permits_driver_idx").on(t.driverId)]);
+export const insuranceBindings = pgTable("insurance_bindings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tripId: varchar("trip_id").notNull().unique(),
+  status: varchar("status", { length: 16 }).notNull(), // bound | refused | error
+  reference: text("reference"),
+  response: jsonb("response"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export const roadClosures = pgTable("road_closures", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  h3Cells: text("h3_cells").array().notNull(),
+  h3Resolution: integer("h3_resolution").notNull().default(7),
+  startsAt: timestamp("starts_at").notNull(),
+  endsAt: timestamp("ends_at").notNull(),
+  note: text("note"),
+  verifiedBy: varchar("verified_by").notNull(), // admin who entered it
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+// Fare Guardian decisions: one per trip, stores inputs and reasons.
+export const fareGuardianDecisions = pgTable("fare_guardian_decisions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tripId: varchar("trip_id").notNull().unique(),
+  decision: varchar("decision", { length: 24 }).notNull(), // refund_delta | release_to_driver | manual_review
+  refundMinor: integer("refund_minor").notNull().default(0),
+  currency: varchar("currency", { length: 8 }),
+  inputs: jsonb("inputs").notNull(),
+  reasons: jsonb("reasons").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });

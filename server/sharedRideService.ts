@@ -478,6 +478,16 @@ export async function acceptGroup(groupId: string, driverId: string): Promise<Ac
   const activeVehicle = driverVehicles.find((v) => v.isActive) || driverVehicles[0];
   const vehicleId = activeVehicle?.id || null;
 
+  // GMP-1: every rider in the pool must be inside rules this driver meets (a no-op outside enforced zones).
+  {
+    const { driverMayTakeRide } = await import("./zoneCompliance");
+    const pending = await db.select().from(rides).where(and(eq(rides.poolGroupId, groupId), eq(rides.status, "pending")));
+    for (const m of pending) {
+      const gate = await driverMayTakeRide(m, driverId);
+      if (!gate.allowed) return { ok: false, code: "ZONE_RULES_NOT_MET", message: gate.message };
+    }
+  }
+
   // Atomic claim: only one driver can move a group out of "ready".
   const [claimed] = await db
     .update(sharedRideGroups)

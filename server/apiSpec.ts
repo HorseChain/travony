@@ -59,6 +59,7 @@ Keys carry granular scopes (\`resource:action\`): \`fleet:read\`, \`fleet:write\
     },
   ],
   tags: [
+    { name: "GMP-1 Federation", description: "Quote, book and subscribe to signed trip events through three versioned endpoints; trips settle into hash-chained Merkle batches you can verify." },
     { name: "Agent Gateway", description: "Let ChatGPT, Alexa and other AI agents book Travony rides. Core tools (list_service_types, get_quote, book_ride, get_ride_status, cancel_ride) over REST and MCP (POST /api/mcp). Five more are MCP tools: quote_verified_ride (signed quote), schedule_arrival_moment, book_corridor_seat, track_live_ride, verify_pqc_receipt. New scopes: arrivals:write, corridors:book, receipts:verify. Builders sign up at /partners, earn 5% of completed-ride fares and can fund optional prepaid voucher pools. Organisations get a booking link and QR at /hub-partner. Idempotent bookings, per-key spend caps, signed webhooks, Ed25519-signed receipts. Focused OpenAPI manifest: /api/partner/v1/agent/openapi.json" },
     { name: "Taxi Mode (Partners)", description: "The simplest API: onboard a car, flip taxi mode on/off, check status. Built for EV brands and fleets. Uses your X-API-Key." },
     { name: "Partner Data API", description: "Metered, scope-gated read access to hubs, pricing, rides and EV demand. Authenticate with X-API-Key. Counts against your plan quota." },
@@ -267,6 +268,53 @@ Keys carry granular scopes (\`resource:action\`): \`fleet:read\`, \`fleet:write\
   },
   security: [{ BearerAuth: [] }],
   paths: {
+    "/v1/intent/quote": {
+      post: {
+        tags: ["GMP-1 Federation"],
+        summary: "Quote a trip and lock the price for 60 seconds (single use)",
+        description: "Returns a deterministic fare in the local currency, the split breakdown (driver, 7% treasury, 3% integrator at the 10% fee cap; tips 100% to the driver) and a 60-second lock. Scope: pricing:read.",
+        security: [{ ApiKeyAuth: [] }],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["pickup", "dropoff"], properties: { pickup: { type: "object", required: ["lat", "lng"], properties: { lat: { type: "number" }, lng: { type: "number" }, address: { type: "string" } } }, dropoff: { type: "object", required: ["lat", "lng"], properties: { lat: { type: "number" }, lng: { type: "number" }, address: { type: "string" } } }, service_type_id: { type: "string" } } } } } },
+        responses: { "200": { description: "quote_id, expires_at, fare, split, signature" }, "422": { description: "No service for this route" } },
+      },
+    },
+    "/v1/dispatch/book": {
+      post: {
+        tags: ["GMP-1 Federation"],
+        summary: "Book a trip against an unexpired quote",
+        description: "Uses the single shared booking path. A quote works once: a second book returns 409 QUOTE_ALREADY_USED, an expired one 410 QUOTE_EXPIRED. Repeating the same idempotency_key returns the same booking. Scope: rides:write.",
+        security: [{ ApiKeyAuth: [] }],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["quote_id", "idempotency_key", "rider"], properties: { quote_id: { type: "string" }, idempotency_key: { type: "string" }, rider: { type: "object", required: ["phone"], properties: { phone: { type: "string" }, name: { type: "string" } } } } } } } },
+        responses: { "201": { description: "trip_id, state, fare, split, tracking_url" }, "409": { description: "Quote already used or rider already in a ride" }, "410": { description: "Quote expired" } },
+      },
+    },
+    "/v1/webhooks/subscribe": {
+      post: {
+        tags: ["GMP-1 Federation"],
+        summary: "Subscribe to signed trip events",
+        description: "Events: trip.state_changed (carries the hash-chained, Ed25519-signed trip event), trip.telemetry (at most one per 30 s per trip), trip.arrival. Deliveries are HMAC-signed (X-Travony-Signature), retried after 1, 5, 15, 60 and 180 minutes, and sent only to public https hosts. Scope: rides:read.",
+        security: [{ ApiKeyAuth: [] }],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["url"], properties: { url: { type: "string" }, events: { type: "array", items: { type: "string", enum: ["trip.state_changed", "trip.telemetry", "trip.arrival"] } } } } } } },
+        responses: { "201": { description: "Webhook id and one-time secret" } },
+      },
+    },
+    "/v1/trips/{tripId}": {
+      get: {
+        tags: ["GMP-1 Federation"],
+        summary: "Trip state, chain check and settlement proof link",
+        description: "Only trips booked by this API key. Scope: rides:read.",
+        security: [{ ApiKeyAuth: [] }],
+        parameters: [{ name: "tripId", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "State, events, chain verdict, Merkle proof link" }, "404": { description: "Not booked by this key" } },
+      },
+    },
+    "/merkle/batches": { get: { tags: ["GMP-1 Federation"], summary: "Latest Merkle batches of settled trips (public)", description: "A batch closes every 100 settled trips or 300 seconds. Roots are anchored on-chain only when an anchor wallet is configured.", responses: { "200": { description: "Batches with roots and anchor status" } } } },
+    "/merkle/proof/{seq}": { get: { tags: ["GMP-1 Federation"], summary: "Merkle proof path for one settled trip (public)", parameters: [{ name: "seq", in: "path", required: true, schema: { type: "integer" } }], responses: { "200": { description: "Entry hash, proof path, batch root" }, "404": { description: "Not batched yet" } } } },
+    "/v1/verify/trip/{tripId}": { get: { tags: ["GMP-1 Federation"], summary: "Public check of one trip: signed event chain, settled entry and Merkle proof", description: "No API key needed. Returns whether the trip's signed event chain is intact, the settled ledger entry hash, and that entry's Merkle proof against the stored batch root. No rider, driver or money details are returned.", parameters: [{ name: "tripId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": { description: "chain.valid, ledger entry, merkle.valid and proof path" }, "404": { description: "No verified history for that trip" } } } },
+    "/merkle/verify": {
+      get: { tags: ["GMP-1 Federation"], summary: "Check a ledger entry hash against its stored batch root (public)", parameters: [{ name: "entry_hash", in: "query", required: true, schema: { type: "string" } }], responses: { "200": { description: "valid true/false" } } },
+      post: { tags: ["GMP-1 Federation"], summary: "Check a Merkle proof you already hold (public)", requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["entry_hash", "proof", "root"], properties: { entry_hash: { type: "string" }, root: { type: "string" }, proof: { type: "array", items: { type: "object", properties: { position: { type: "string", enum: ["left", "right"] }, hash: { type: "string" } } } } } } } } }, responses: { "200": { description: "valid true/false" } } },
+    },
     "/v1/cars": {
       post: {
         tags: ["Taxi Mode (Partners)"],

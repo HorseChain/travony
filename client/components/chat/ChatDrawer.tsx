@@ -32,6 +32,8 @@ interface ChatDrawerProps {
   onSignIn: () => void;
   /** Open the live ride screen for the current ride. */
   onOpenRide?: (rideId: string) => void;
+  /** Auto-detected readable location shown quietly in the drawer. */
+  locationLabel?: string | null;
 }
 
 export interface CurrentRide {
@@ -45,6 +47,13 @@ export interface CurrentRide {
   paymentMethod?: string | null;
   driverName: string | null;
   vehicle: string | null;
+  receipt?: {
+    currency: string;
+    grossAmount: string;
+    driverAmount: string;
+    driverPercent: number;
+    refundAmount: string | null;
+  } | null;
 }
 
 const CURRENT_RIDE_KEY = "/api/me/current-ride";
@@ -61,7 +70,7 @@ const RIDE_STATUS_LABEL: Record<string, string> = {
 };
 
 const DESTINATIONS: { key: DrawerDestination["key"]; icon: keyof typeof Ionicons.glyphMap; label: string }[] = [
-  { key: "trips", icon: "time-outline", label: "My trips" },
+  { key: "trips", icon: "shield-checkmark-outline", label: "Verified trips" },
   { key: "wallet", icon: "wallet-outline", label: "Wallet" },
   { key: "live", icon: "radio-outline", label: "Live & Network" },
   { key: "rewards", icon: "gift-outline", label: "Rewards" },
@@ -80,6 +89,7 @@ export default function ChatDrawer({
   onNavigate,
   onSignIn,
   onOpenRide,
+  locationLabel,
 }: ChatDrawerProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -203,6 +213,15 @@ export default function ChatDrawer({
                 <ThemedText style={[styles.newChatText, { color: theme.textOnPrimary }]}>New chat</ThemedText>
               </Pressable>
 
+              {locationLabel ? (
+                <View style={styles.locRow}>
+                  <Ionicons name="location-outline" size={14} color={theme.primary} />
+                  <ThemedText style={[styles.locText, { color: theme.textMuted }]} numberOfLines={1}>
+                    {locationLabel}
+                  </ThemedText>
+                </View>
+              ) : null}
+
               {isAuthenticated && showRide && currentRide ? (
                 <Pressable
                   onPress={() => {
@@ -245,6 +264,18 @@ export default function ChatDrawer({
                       {currentRide.status === "completed" ? "" : "Est. "}
                       {currentRide.currency} {Number(currentRide.fare).toFixed(2)}
                     </ThemedText>
+                  ) : null}
+                  {currentRide.receipt ? (
+                    <View style={{ marginTop: 4 }}>
+                      <ThemedText style={[styles.rideLine, { color: theme.primary }]}>
+                        Verified Receipt • {currentRide.receipt.driverPercent}% Paid to Driver ({currentRide.receipt.currency} {currentRide.receipt.driverAmount})
+                      </ThemedText>
+                      {currentRide.receipt.refundAmount ? (
+                        <ThemedText style={[styles.rideLine, { color: theme.primary }]}>
+                          Route was longer than planned — refunded {currentRide.receipt.currency} {currentRide.receipt.refundAmount}.
+                        </ThemedText>
+                      ) : null}
+                    </View>
                   ) : null}
                   {!rideIsLive ? (
                     <Pressable
@@ -395,6 +426,14 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.md,
   },
   newChatText: { ...Typography.labelBold },
+  locRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: Spacing.xs,
+    marginBottom: Spacing.sm,
+  },
+  locText: { ...Typography.small, flex: 1 },
   scroll: { flex: 1 },
   rideCard: { borderWidth: 1, borderRadius: BorderRadius.lg, padding: Spacing.md, marginBottom: Spacing.sm },
   rideStatus: { ...Typography.bodyLargeBold, marginTop: 2 },

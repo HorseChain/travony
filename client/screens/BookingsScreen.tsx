@@ -26,6 +26,7 @@ interface Booking {
   status: string;
   actualFare: string | null;
   estimatedFare: string | null;
+  currency?: string | null;
   createdAt: string;
   driverName?: string;
 }
@@ -125,7 +126,7 @@ export default function BookingsScreen() {
 
       <View style={[styles.bookingFooter, { borderTopColor: theme.border }]}>
         <ThemedText style={styles.fareText}>
-          AED {item.actualFare || item.estimatedFare || "0.00"}
+          {item.currency || "USD"} {item.actualFare || item.estimatedFare || "0.00"}
         </ThemedText>
         <Ionicons name="chevron-forward-outline" size={20} color={theme.textMuted} />
       </View>

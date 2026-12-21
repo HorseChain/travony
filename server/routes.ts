@@ -1757,6 +1757,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ) {
             return res.status(409).json({ message: "This ride is reserved for a requested driver right now." });
           }
+          // GMP-1: zones an admin has switched on can require a permit, insurance and a fare inside the tariff.
+          // Rides outside every enforced zone (all of them until a zone is created) pass straight through.
+          const zoneGate = await (await import("./zoneCompliance")).driverMayTakeRide(existingRide, driverRecord.id);
+          if (!zoneGate.allowed) {
+            return res.status(403).json({ message: zoneGate.message, code: "ZONE_RULES_NOT_MET", reasons: zoneGate.reasons });
+          }
           const claimed = await storage.claimPendingRide(existingRide.id, driverRecord.id);
           if (!claimed) {
             return res.status(409).json({ message: "This ride was just accepted by another driver." });
@@ -5870,6 +5876,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { lat, lng, speed, heading, accuracy } = req.body;
       await recordTelemetry(req.params.id, lat, lng, speed, heading, accuracy);
+      import("./federationApi").then((m) => m.emitTripTelemetry(req.params.id, Number(lat), Number(lng), Number(speed))).catch(() => {});
       res.json({ success: true });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -6078,9 +6085,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Driver details are best-effort.
         }
       }
+      const receipt = ride.status === "completed" ? await (await import("./riderReceipts")).getRideReceipt(ride.id).catch(() => null) : null;
       res.json({
         ride: {
           id: ride.id,
+          receipt,
           status: ride.status,
           pickupAddress: ride.pickupAddress,
           dropoffAddress: ride.dropoffAddress,
@@ -6096,6 +6105,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
           cancelledAt: ride.cancelledAt,
         },
       });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Trips the rider can open a receipt and record check for (web chat "Verified trips" drawer)
+  app.get("/api/me/verified-trips", requireAuth, async (req: any, res) => {
+    try {
+      res.json({ trips: await (await import("./riderReceipts")).getVerifiedTrips(req.userId) });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -8786,6 +8804,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(rideLedgerRouter);
   app.use(pqcLedgerRouter);
   app.use(ledgerAnchorRouter);
+  {
+    const { tripKernelRouter, startTripKernel } = await import("./tripKernel");
+    app.use(tripKernelRouter);
+    startTripKernel();
+    const { federationRouter } = await import("./federationApi");
+    app.use(federationRouter);
+    const { gmpAdminRouter } = await import("./gmpAdmin");
+    app.use(gmpAdminRouter);
+    (await import("./fareGuardian")).startFareGuardian();
+    const { merkleRouter, startMerkleBatcher } = await import("./merkleBatches");
+    app.use(merkleRouter);
+    startMerkleBatcher();
+  }
   initPqc().then(() => { startSettlementEngine(); startLedgerAnchor(); });
   app.use(notificationRouter);
   startAutopilotEngine();

@@ -545,7 +545,7 @@ function ipIsPrivate(ip: string): boolean {
 }
 
 /** Syntactic checks at registration time. Throws ToolError when unsafe. */
-function assertWebhookUrlShape(raw: string): URL {
+export function assertWebhookUrlShape(raw: string): URL {
   let url: URL;
   try { url = new URL(raw); } catch { throw new ToolError("INVALID_URL", "url must be a valid https:// endpoint.", 400); }
   if (url.protocol !== "https:") throw new ToolError("INVALID_URL", "Webhook URLs must use https.", 400);
@@ -580,7 +580,7 @@ async function resolvePublicAddresses(hostname: string): Promise<string[]> {
   return addrs.map((a) => a.address);
 }
 
-async function assertResolvesPublic(hostname: string): Promise<void> {
+export async function assertResolvesPublic(hostname: string): Promise<void> {
   await resolvePublicAddresses(hostname);
 }
 
@@ -657,6 +657,10 @@ export function startAgentWebhookWorker(): void {
   if (deliveryLoopStarted) return;
   deliveryLoopStarted = true;
   setInterval(() => processWebhookDeliveries().catch(() => {}), 60_000).unref?.();
+}
+
+export function kickWebhookDeliveries(): void {
+  setImmediate(() => processWebhookDeliveries().catch(() => {}));
 }
 
 async function processWebhookDeliveries(): Promise<void> {
@@ -1077,7 +1081,8 @@ async function coreScheduleArrival(key: KeyCtx, agentId: string, args: any) {
       pickupAddress: pickup.address || `Pinned location (${pickup.lat.toFixed(4)}, ${pickup.lng.toFixed(4)})`,
       pickupLat: String(pickup.lat), pickupLng: String(pickup.lng),
       mode: "once", arriveAtUtc: arriveAt,
-      bufferMinutes: 10, status: "active",
+      bufferMinutes: args?._moment?.bufferMinutes ?? 10, status: "active",
+      ...(args?._moment ? { lockedFare: String(args._moment.fare.toFixed(2)), lockedCurrency: args._moment.currency, momentKind: args._moment.momentKind } : {}),
     } as any).returning({ id: scheduledArrivals.id });
     const [moment] = await tx.insert(agentArrivalMoments).values({
       keyId: key.keyId, ownerId: key.ownerId, agentId, idempotencyKey,
@@ -1086,6 +1091,39 @@ async function coreScheduleArrival(key: KeyCtx, agentId: string, args: any) {
     return { moment, replayed: false };
   });
   return describe(created.moment, created.replayed);
+}
+
+/**
+ * GMP-1 shape: plan from a hub id + deadline + origin, optionally scheduling it.
+ * Calls with the original fields (pickup, destination, arriveAtUtc, ...) behave exactly as before.
+ */
+async function coreScheduleArrivalMoment(key: KeyCtx, agentId: string, args: any) {
+  if (!args?.destination_entity_id) return coreScheduleArrival(key, agentId, args);
+  const { planArrivalMoment, ArrivalMomentError } = await import("./arrivalMoment");
+  let plan: Awaited<ReturnType<typeof planArrivalMoment>>;
+  try {
+    plan = await planArrivalMoment({
+      destination_entity_id: args.destination_entity_id, deadline_iso8601: args.deadline_iso8601,
+      origin_lat_lng: args.origin_lat_lng, buffer_profile: args.buffer_profile,
+    });
+  } catch (e: any) {
+    if (e instanceof ArrivalMomentError) throw new ToolError(e.code, e.message, e.httpStatus);
+    throw e;
+  }
+  const { _internal, ...visible } = plan;
+  const riderPhone = args.rider_phone ?? args.riderPhone;
+  const idem = args.idempotency_key ?? args.idempotencyKey;
+  if (!riderPhone || !idem) return { ...visible, scheduled: false, note: "Plan only. Pass rider_phone and idempotency_key to schedule the ride and lock the fare." };
+  const category = _internal.venue === "airport" ? "airport" : _internal.venue === "university" ? "university" : _internal.venue === "mall" ? "mall" : "other";
+  const scheduled = await coreScheduleArrival(key, agentId, {
+    pickup: { lat: _internal.origin.lat, lng: _internal.origin.lng },
+    destination: { lat: _internal.dest.lat, lng: _internal.dest.lng, address: visible.destination.name },
+    arriveAtUtc: visible.effective_deadline_iso8601,
+    riderPhone, riderName: args.riderName ?? args.rider_name, idempotencyKey: idem, category,
+    label: args.label ?? `Arrive at ${visible.destination.name}`,
+    _moment: { bufferMinutes: _internal.bufferMinutes, fare: _internal.fare, currency: _internal.currency, momentKind: _internal.momentKind },
+  });
+  return { ...visible, locked_fare: { ...visible.locked_fare, locked: true }, scheduled: true, booking: scheduled };
 }
 
 /**
@@ -1232,12 +1270,27 @@ export const AGENT_TOOLS = [
   },
   {
     name: "schedule_arrival_moment",
-    description: "Schedule a ride so the rider ARRIVES at a destination by a given time (airport, class, meeting). A driver is dispatched ahead of time automatically. IDEMPOTENT via idempotencyKey. Fare is server-computed at dispatch; counts toward the key's daily spend cap. Arrival must be 20 minutes to 7 days away.",
+    description: "Work out when to be picked up so the rider ARRIVES by a deadline (airport, mosque, university, mall, office), and optionally schedule the ride. Pickup = deadline - (transit + venue buffer + walking buffer + variance buffer); every part is returned with how it was computed, plus latest_safe_pickup, a computed confidence_score with its inputs, and the fare in local currency. The variance buffer uses real completed-trip data when there are enough similar trips, otherwise a labelled default (variance_source: empirical_p95 or default_fallback). Live traffic and live airport congestion are NOT used. Two input shapes: (1) destination_entity_id + deadline_iso8601 + origin_lat_lng (+ buffer_profile) returns the plan; add rider_phone + idempotency_key to also schedule it and lock the fare. (2) The original shape (pickup, destination, arriveAtUtc, riderPhone, idempotencyKey) still works exactly as before. IDEMPOTENT via idempotencyKey; counts toward the key's daily spend cap. Deadline 20 minutes to 7 days away.",
     scope: "arrivals:write",
     inputSchema: {
       type: "object",
-      required: ["pickup", "destination", "arriveAtUtc", "riderPhone", "idempotencyKey"],
+      anyOf: [
+        { required: ["destination_entity_id", "deadline_iso8601", "origin_lat_lng"] },
+        { required: ["pickup", "destination", "arriveAtUtc", "riderPhone", "idempotencyKey"] },
+      ],
       properties: {
+        destination_entity_id: { type: "string", description: "Travony hub id (airport, mosque, university, mall or coworking hub)." },
+        deadline_iso8601: { type: "string", description: "When the rider must be there, ISO-8601 with offset, e.g. 2026-12-21T08:30:00+04:00. For a mosque with buffer_profile.prayer this is only used to pick the day." },
+        origin_lat_lng: { description: "Where the rider is picked up: \"25.2,55.3\" or { lat, lng }.", anyOf: [{ type: "string" }, { type: "object", properties: { lat: { type: "number" }, lng: { type: "number" } } }] },
+        buffer_profile: {
+          description: "Venue profile. A string is the venue_type. An object can set venue_type (airport|mosque|university|mall|office), flight_type (domestic|international), baggage (boolean), airport_code (e.g. DXB), prayer (fajr|dhuhr|asr|maghrib|isha).",
+          anyOf: [
+            { type: "string", enum: ["airport", "mosque", "university", "mall", "office"] },
+            { type: "object", properties: { venue_type: { type: "string", enum: ["airport", "mosque", "university", "mall", "office"] }, flight_type: { type: "string", enum: ["domestic", "international"] }, baggage: { type: "boolean" }, airport_code: { type: "string" }, prayer: { type: "string", enum: ["fajr", "dhuhr", "asr", "maghrib", "isha"] } } },
+          ],
+        },
+        rider_phone: { type: "string", description: "Rider's phone in E.164. With idempotency_key, schedules the ride." },
+        idempotency_key: { type: "string" },
         pickup: POINT_SCHEMA,
         destination: POINT_SCHEMA,
         arriveAtUtc: { type: "string", description: "ISO-8601 arrival deadline, e.g. 2026-12-21T08:30:00Z" },
@@ -1298,7 +1351,7 @@ export async function callAgentTool(key: KeyCtx, agentId: string, name: string, 
     case "live_now": return coreLiveNow(args || {});
     case "live_look": return coreLiveLook(args || {});
     case "quote_verified_ride": return coreQuoteVerified(args || {});
-    case "schedule_arrival_moment": return coreScheduleArrival(key, agentId, args || {});
+    case "schedule_arrival_moment": return coreScheduleArrivalMoment(key, agentId, args || {});
     case "book_corridor_seat": return coreBookCorridorSeat(key, agentId, args || {});
     case "track_live_ride": return coreTrackLive(key, args || {});
     case "verify_pqc_receipt": return coreVerifyPqc(key, args || {});

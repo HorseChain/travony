@@ -343,7 +343,7 @@ export async function findUserByPhone(rawPhone: string) {
 export async function ensureUserByPhone(
   rawPhone: string,
   name?: string,
-  channel: "whatsapp" | "link" | "agent" = "whatsapp",
+  channel: "whatsapp" | "link" | "agent" | "federation" = "whatsapp",
 ): Promise<any> {
   const existing = await findUserByPhone(rawPhone);
   if (existing) return existing;
@@ -531,7 +531,7 @@ export interface CreateBrainRideInput {
   paymentMethod?: "cash" | "usdt";
   /** Generate a public shareToken for the ride (link-channel tracking pages). */
   withShareToken?: boolean;
-  channel: "telegram" | "whatsapp" | "link" | "agent";
+  channel: "telegram" | "whatsapp" | "link" | "agent" | "federation";
   /** Use this exact ride id (must be a fresh UUID) — lets callers persist a
    *  durable intent → ride binding BEFORE the ride exists. */
   presetRideId?: string;

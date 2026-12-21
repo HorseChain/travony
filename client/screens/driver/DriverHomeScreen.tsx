@@ -33,6 +33,7 @@ import { FEATURES } from "@/constants/features";
 import { apiRequest } from "@/lib/query-client";
 import type { DriverHomeStackParamList } from "@/navigation/driver/DriverHomeStackNavigator";
 import { DriverHomeSkeleton } from "@/components/SkeletonLoader";
+import { detectRegionFromCoordinates, getDefaultCurrencyForRegion } from "@shared/regionDetect";
 import * as Haptics from "expo-haptics";
 
 type NavigationProp = NativeStackNavigationProp<DriverHomeStackParamList>;
@@ -707,6 +708,12 @@ export default function DriverHomeScreen() {
     refetchInterval: litePollMs(45000, liteMode),
   });
 
+  const localCurrency =
+    goHereData?.currency ||
+    (currentLocation
+      ? getDefaultCurrencyForRegion(detectRegionFromCoordinates(currentLocation.lat, currentLocation.lng))
+      : getDefaultCurrencyForRegion((user as any)?.regionCode));
+
   const goHere = goHereData?.recommendation ?? null;
   const goHereKey = goHere ? `${goHere.kind}:${goHere.lat.toFixed(4)},${goHere.lng.toFixed(4)}` : null;
   const showGoHere = !!goHere && !incomingRequest && dismissedGoHereKey !== goHereKey;
@@ -1240,8 +1247,8 @@ export default function DriverHomeScreen() {
           pickupAddress={isOnline ? "Ready for requests" : "Not accepting rides"}
           dropoffAddress={
             isOnline
-              ? `AED ${todayEarnings} today · ${todayTrips} trip${todayTrips !== 1 ? "s" : ""}`
-              : "AED 0 · Start earning"
+              ? `${localCurrency} ${todayEarnings} today · ${todayTrips} trip${todayTrips !== 1 ? "s" : ""}`
+              : `${localCurrency} 0 · Start earning`
           }
         />
       ) : (
@@ -1274,8 +1281,8 @@ export default function DriverHomeScreen() {
                 />
                 <ThemedText style={[styles.earningsText, { color: isOnline ? Colors.travonyGreen : theme.textMuted }]}>
                   {isOnline
-                    ? `AED ${todayEarnings} today · ${todayTrips} trip${todayTrips !== 1 ? "s" : ""}`
-                    : "AED 0 · Start earning"}
+                    ? `${localCurrency} ${todayEarnings} today · ${todayTrips} trip${todayTrips !== 1 ? "s" : ""}`
+                    : `${localCurrency} 0 · Start earning`}
                 </ThemedText>
               </View>
               <ThemedText style={[styles.statusLabel, { color: theme.textPrimary }]}>
@@ -1540,7 +1547,7 @@ export default function DriverHomeScreen() {
                   <View style={[styles.evBadge, { backgroundColor: theme.warning + "20" }]}>
                     <Ionicons name="pricetag" size={12} color={theme.warning} />
                     <ThemedText style={[styles.evBadgeText, { color: theme.warning }]}>
-                      Rider offers {incomingRequest.currency || "AED"} {Number(incomingRequest.riderProposedFare || incomingRequest.estimatedFare).toFixed(2)}
+                      Rider offers {incomingRequest.currency || localCurrency} {Number(incomingRequest.riderProposedFare || incomingRequest.estimatedFare).toFixed(2)}
                     </ThemedText>
                   </View>
                 ) : null}
@@ -1548,17 +1555,17 @@ export default function DriverHomeScreen() {
             </View>
             <View style={styles.fareContainer}>
               <View style={[styles.fareBadge, { backgroundColor: Colors.travonyGreen }]}>
-                <ThemedText style={styles.fareText}>AED {incomingRequest.estimatedFare}</ThemedText>
+                <ThemedText style={styles.fareText}>{incomingRequest.currency || localCurrency} {incomingRequest.estimatedFare}</ThemedText>
               </View>
               {incomingRequest.isPmgthRide && incomingRequest.pmgthPremiumAmount ? (
                 <View style={[styles.premiumBadge, { backgroundColor: Colors.travonyGold }]}>
-                  <ThemedText style={styles.premiumText}>+AED {Number(incomingRequest.pmgthPremiumAmount).toFixed(2)}</ThemedText>
+                  <ThemedText style={styles.premiumText}>+{incomingRequest.currency || localCurrency} {Number(incomingRequest.pmgthPremiumAmount).toFixed(2)}</ThemedText>
                 </View>
               ) : null}
               {incomingRequest.isShared && incomingRequest.combinedDriverEarnings != null ? (
                 <View style={[styles.premiumBadge, { backgroundColor: Colors.travonyGreen }]}>
                   <ThemedText style={styles.premiumText}>
-                    You earn {incomingRequest.currency || "AED"} {Number(incomingRequest.combinedDriverEarnings).toFixed(2)}
+                    You earn {incomingRequest.currency || localCurrency} {Number(incomingRequest.combinedDriverEarnings).toFixed(2)}
                   </ThemedText>
                 </View>
               ) : null}
@@ -1598,7 +1605,7 @@ export default function DriverHomeScreen() {
                     <View style={[styles.locationDot, { backgroundColor: Colors.travonyGreen }]} />
                     <View style={styles.locationTextContainer}>
                       <ThemedText style={[styles.locationLabel, { color: theme.textSecondary }]}>
-                        {stop.riderName || `Rider ${idx + 1}`} · {incomingRequest.currency || "AED"} {Number(stop.fare).toFixed(2)}
+                        {stop.riderName || `Rider ${idx + 1}`} · {incomingRequest.currency || localCurrency} {Number(stop.fare).toFixed(2)}
                       </ThemedText>
                       <ThemedText style={styles.locationAddress} numberOfLines={1}>
                         {stop.pickupAddress}
@@ -1670,7 +1677,7 @@ export default function DriverHomeScreen() {
               <View style={styles.statItem}>
                 <Ionicons name="cash-outline" size={16} color={Colors.travonyGreen} />
                 <ThemedText style={[styles.statText, { color: Colors.travonyGreen }]}>
-                  AED {incomingRequest.farePerKm}/km
+                  {incomingRequest.currency || localCurrency} {incomingRequest.farePerKm}/km
                 </ThemedText>
               </View>
             ) : null}
@@ -1730,7 +1737,7 @@ export default function DriverHomeScreen() {
             </View>
             <ThemedText style={styles.warnTitle}>Send a counter-offer</ThemedText>
             <ThemedText style={[styles.warnMessage, { color: theme.textSecondary }]}>
-              Rider offered {counterModalRide?.currency || "AED"}{" "}
+              Rider offered {counterModalRide?.currency || localCurrency}{" "}
               {Number(counterModalRide?.riderProposedFare || counterModalRide?.estimatedFare || 0).toFixed(2)}. Propose your price — they can accept it or wait for others.
             </ThemedText>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: Spacing.lg, marginVertical: Spacing.md }}>
@@ -1745,7 +1752,7 @@ export default function DriverHomeScreen() {
                 <Ionicons name="remove" size={22} color={theme.text} />
               </Pressable>
               <ThemedText style={{ ...Typography.xxlHeavy, minWidth: 120, textAlign: "center" }}>
-                {counterModalRide?.currency || "AED"} {counterAmount.toFixed(2)}
+                {counterModalRide?.currency || localCurrency} {counterAmount.toFixed(2)}
               </ThemedText>
               <Pressable
                 onPress={() => {

@@ -683,6 +683,12 @@
         </svg>
         Driver Contracts
       </a>
+      <a href="#" class="nav-item" data-section="zones-guardian">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+        Zones &amp; Fare Guardian
+      </a>
     </nav>
     
     <nav class="nav-section" style="margin-top: auto;">
@@ -1371,6 +1377,99 @@
       </div>
     </section>
 
+    <section id="zones-guardian" class="section">
+      <div class="header">
+        <h1 class="page-title">Zones &amp; Fare Guardian</h1>
+        <button class="btn btn-secondary" onclick="loadZonesGuardian()">Refresh</button>
+      </div>
+      <p style="color: var(--text-secondary); font-size: 13px; margin-bottom: 16px; max-width: 700px;">
+        A zone is a patch of map with rules you enter: permit required, minimum and maximum fare per km, insurance required.
+        Nothing is pre-filled. A zone only changes dispatch when it is switched on (enforced). Trips outside every enforced zone behave exactly as before.
+      </p>
+      <div id="zg-insurer" class="card" style="padding:16px; margin-bottom:20px; font-size:13px;">Loading…</div>
+
+      <div class="card" style="padding: 24px; margin-bottom: 24px;">
+        <h3 style="margin-bottom: 16px;">Add a zone</h3>
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; max-width: 760px;">
+          <input id="zg-name" placeholder="Zone name" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-lat" type="number" step="any" placeholder="Centre latitude" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-lng" type="number" step="any" placeholder="Centre longitude" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-res" type="number" min="4" max="10" value="7" placeholder="H3 resolution (4-10)" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-rings" type="number" min="0" max="25" value="2" placeholder="Rings around centre" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-currency" placeholder="Currency (e.g. AED)" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-min" type="number" min="0" step="0.01" placeholder="Min fare per km" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-max" type="number" min="0" step="0.01" placeholder="Max fare per km" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-mint" type="number" min="0" step="1" placeholder="Min trip fare (minor units, e.g. fils)" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-maxt" type="number" min="0" step="1" placeholder="Max trip fare (minor units)" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zg-source" placeholder="Where the rule comes from" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+        </div>
+        <div style="display:flex; gap:20px; margin-top:12px; font-size:13px;">
+          <label><input type="checkbox" id="zg-permit"> Permit required</label>
+          <label><input type="checkbox" id="zg-insurance"> Insurance required</label>
+          <label><input type="checkbox" id="zg-enforced"> Enforce now</label>
+        </div>
+        <div style="display:flex; align-items:center; gap:12px; margin-top:12px;">
+          <button class="btn btn-primary" onclick="createZone()">Save zone</button>
+          <span id="zg-result" style="font-size:13px; color:var(--text-secondary);"></span>
+        </div>
+      </div>
+
+      <div class="card" style="padding: 24px; margin-bottom: 24px;">
+        <h3 style="margin-bottom: 16px;">Zones</h3>
+        <div class="table-wrapper"><table>
+          <thead><tr><th>Name</th><th>Cells</th><th>Rules</th><th>Status</th><th></th></tr></thead>
+          <tbody id="zg-zones"><tr><td colspan="5" style="text-align:center;color:var(--text-secondary);">Loading…</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" style="padding: 24px; margin-bottom: 24px;">
+        <h3 style="margin-bottom: 16px;">Record a driver permit</h3>
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px; max-width: 900px;">
+          <input id="zp-phone" placeholder="Driver phone" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zp-number" placeholder="Permit number" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zp-zone" placeholder="Zone id (blank = all zones)" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="zp-expires" type="date" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+        </div>
+        <div style="display:flex; align-items:center; gap:12px; margin-top:12px;">
+          <button class="btn btn-primary" onclick="savePermit()">Save permit</button>
+          <span id="zp-result" style="font-size:13px; color:var(--text-secondary);">Only a hash of the number is stored.</span>
+        </div>
+      </div>
+
+      <div class="card" style="padding: 24px; margin-bottom: 24px;">
+        <h3 style="margin-bottom: 8px;">Fare Guardian decisions</h3>
+        <p style="color: var(--text-secondary); font-size: 13px; margin-bottom: 12px; max-width: 700px;">
+          If a driver's signed GPS trace is more than 15% longer than the locked route and no road closure you entered covers it, the rider is refunded the extra share. Otherwise the fare stands.
+          Trips with no signed trace get no decision.
+        </p>
+        <div class="table-wrapper"><table>
+          <thead><tr><th>Trip</th><th>Decision</th><th>Refund</th><th>Why</th><th>When</th></tr></thead>
+          <tbody id="zg-decisions"><tr><td colspan="5" style="text-align:center;color:var(--text-secondary);">Loading…</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" style="padding: 24px;">
+        <h3 style="margin-bottom: 8px;">Road closures</h3>
+        <p style="color: var(--text-secondary); font-size: 13px; margin-bottom: 12px;">Entered by hand. There is no closure feed.</p>
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap: 12px; max-width: 900px;">
+          <input id="rc-lat" type="number" step="any" placeholder="Latitude" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="rc-lng" type="number" step="any" placeholder="Longitude" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="rc-rings" type="number" min="0" max="25" value="1" placeholder="Rings" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="rc-start" type="datetime-local" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+          <input id="rc-end" type="datetime-local" style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+        </div>
+        <input id="rc-note" placeholder="Note (what is closed)" style="width:100%; max-width:900px; margin-top:12px; padding:10px; border:1px solid var(--border); border-radius:8px; font-size:13px;">
+        <div style="display:flex; align-items:center; gap:12px; margin-top:12px;">
+          <button class="btn btn-primary" onclick="saveClosure()">Save closure</button>
+          <span id="rc-result" style="font-size:13px; color:var(--text-secondary);"></span>
+        </div>
+        <div class="table-wrapper" style="margin-top:16px;"><table>
+          <thead><tr><th>Note</th><th>Cells</th><th>From</th><th>To</th><th></th></tr></thead>
+          <tbody id="rc-table"></tbody>
+        </table></div>
+      </div>
+    </section>
+
     <section id="settings" class="section">
       <div class="header">
         <h1 class="page-title">Settings</h1>
@@ -1503,6 +1602,7 @@
         if (section === 'ghost-mode') loadGhostStats();
         if (section === 'driver-leads') loadDriverLeads();
         if (section === 'driver-contracts') loadDriverContracts();
+        if (section === 'zones-guardian') loadZonesGuardian();
       });
     });
     
@@ -2146,6 +2246,95 @@
       } catch (err) {
         alert('Could not cancel: ' + err.message);
       }
+    }
+
+    function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    async function zgJson(url, options) {
+      const resp = await apiCall(url, options);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.message || ('HTTP ' + resp.status));
+      return data;
+    }
+    function zgMsg(id, text, ok) { const el = document.getElementById(id); el.textContent = text; el.style.color = ok ? 'var(--success)' : 'var(--error)'; }
+
+    async function loadZonesGuardian() {
+      try {
+        const z = await zgJson(`${API_BASE}/admin/gmp/zones`);
+        document.getElementById('zg-insurer').innerHTML = z.insurer.configured
+          ? '<strong>Insurer:</strong> endpoint configured. Zones that require insurance can be enforced.'
+          : '<strong style="color:var(--error)">Insurer not configured.</strong> Zones that require insurance cannot be enforced yet, and are ignored at dispatch. Set INSURER_BIND_URL to turn this on.';
+        const tbody = document.getElementById('zg-zones');
+        tbody.innerHTML = z.zones.length ? z.zones.map(x => `
+          <tr>
+            <td>${esc(x.name)}<div style="font-size:11px;color:var(--text-secondary)">${esc(x.id)}</div></td>
+            <td>${x.cell_count} (res ${x.h3_resolution})</td>
+            <td>${x.permit_required ? 'Permit<br>' : ''}${x.insurance_required ? 'Insurance<br>' : ''}${x.min_tariff != null || x.max_tariff != null ? `Trip fare ${esc(x.min_tariff ?? '–')} to ${esc(x.max_tariff ?? '–')} (minor units) ${esc(x.currency || '')}<br>` : ''}${x.min_fare_per_km || x.max_fare_per_km ? `Fare/km ${esc(x.min_fare_per_km || '–')} to ${esc(x.max_fare_per_km || '–')} ${esc(x.currency || '')}` : ''}</td>
+            <td>${x.effectively_enforced ? '<span class="badge green">Enforced</span>' : x.enforced ? '<span class="badge red">Not enforced</span>' : '<span class="badge">Off</span>'}${x.warning ? `<div style="font-size:11px;color:var(--error);max-width:220px">${esc(x.warning)}</div>` : ''}</td>
+            <td><button class="btn btn-secondary" style="padding:4px 10px;font-size:12px;" onclick="toggleZone('${esc(x.id)}', ${!x.enforced})">${x.enforced ? 'Switch off' : 'Enforce'}</button>
+                <button class="btn btn-secondary" style="padding:4px 10px;font-size:12px;" onclick="deleteZone('${esc(x.id)}')">Delete</button></td>
+          </tr>`).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--text-secondary);">No zones yet. Until you add and enforce one, dispatch is unchanged.</td></tr>';
+        const d = await zgJson(`${API_BASE}/admin/gmp/fare-guardian`);
+        document.getElementById('zg-decisions').innerHTML = d.decisions.length ? d.decisions.map(x => `
+          <tr><td>${esc(String(x.trip_id).slice(0, 8))}</td><td>${esc(x.decision)}</td>
+          <td>${x.refund_minor ? (x.refund_minor / 100).toFixed(2) + ' ' + esc(x.currency) : '–'}</td>
+          <td style="max-width:360px;font-size:12px">${esc((x.reasons && x.reasons.text || []).join(' '))}</td>
+          <td>${new Date(x.created_at).toLocaleString()}</td></tr>`).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--text-secondary);">No decisions yet.</td></tr>';
+        const c = await zgJson(`${API_BASE}/admin/gmp/closures`);
+        document.getElementById('rc-table').innerHTML = c.closures.map(x => `
+          <tr><td>${esc(x.note || '')}</td><td>${x.cell_count}</td><td>${new Date(x.starts_at).toLocaleString()}</td><td>${new Date(x.ends_at).toLocaleString()}</td>
+          <td><button class="btn btn-secondary" style="padding:4px 10px;font-size:12px;" onclick="deleteClosure('${esc(x.id)}')">Delete</button></td></tr>`).join('');
+      } catch (err) {
+        document.getElementById('zg-zones').innerHTML = `<tr><td colspan="5" style="color:var(--error);">Failed to load: ${esc(err.message)}</td></tr>`;
+      }
+    }
+    async function createZone() {
+      const num = id => { const v = document.getElementById(id).value; return v === '' ? undefined : Number(v); };
+      const body = {
+        name: document.getElementById('zg-name').value.trim(),
+        center: { lat: num('zg-lat'), lng: num('zg-lng') }, h3_resolution: num('zg-res'), radius_rings: num('zg-rings'),
+        currency: document.getElementById('zg-currency').value.trim() || undefined,
+        min_fare_per_km: num('zg-min'), max_fare_per_km: num('zg-max'), min_tariff: num('zg-mint'), max_tariff: num('zg-maxt'),
+        source_note: document.getElementById('zg-source').value.trim() || undefined,
+        permit_required: document.getElementById('zg-permit').checked,
+        insurance_required: document.getElementById('zg-insurance').checked,
+        enforced: document.getElementById('zg-enforced').checked,
+      };
+      try {
+        await zgJson(`${API_BASE}/admin/gmp/zones`, { method: 'POST', body: JSON.stringify(body) });
+        zgMsg('zg-result', '✓ Zone saved', true);
+        await loadZonesGuardian();
+      } catch (err) { zgMsg('zg-result', '✗ ' + err.message, false); }
+    }
+    async function toggleZone(id, enforced) {
+      try { await zgJson(`${API_BASE}/admin/gmp/zones/${id}`, { method: 'PATCH', body: JSON.stringify({ enforced }) }); await loadZonesGuardian(); }
+      catch (err) { alert(err.message); }
+    }
+    async function deleteZone(id) {
+      if (!confirm('Delete this zone?')) return;
+      try { await zgJson(`${API_BASE}/admin/gmp/zones/${id}`, { method: 'DELETE' }); await loadZonesGuardian(); } catch (err) { alert(err.message); }
+    }
+    async function savePermit() {
+      const body = {
+        driver_phone: document.getElementById('zp-phone').value.trim(), permit_number: document.getElementById('zp-number').value.trim(),
+        zone_id: document.getElementById('zp-zone').value.trim() || undefined, expires_at: document.getElementById('zp-expires').value || undefined,
+      };
+      try {
+        await zgJson(`${API_BASE}/admin/gmp/permits`, { method: 'POST', body: JSON.stringify(body) });
+        zgMsg('zp-result', '✓ Saved. Only the hash is stored.', true);
+        document.getElementById('zp-number').value = '';
+      } catch (err) { zgMsg('zp-result', '✗ ' + err.message, false); }
+    }
+    async function saveClosure() {
+      const g = id => document.getElementById(id).value;
+      const body = {
+        center: { lat: Number(g('rc-lat')), lng: Number(g('rc-lng')) }, radius_rings: Number(g('rc-rings')),
+        starts_at: g('rc-start') ? new Date(g('rc-start')).toISOString() : '', ends_at: g('rc-end') ? new Date(g('rc-end')).toISOString() : '', note: g('rc-note'),
+      };
+      try { await zgJson(`${API_BASE}/admin/gmp/closures`, { method: 'POST', body: JSON.stringify(body) }); zgMsg('rc-result', '✓ Saved', true); await loadZonesGuardian(); }
+      catch (err) { zgMsg('rc-result', '✗ ' + err.message, false); }
+    }
+    async function deleteClosure(id) {
+      try { await zgJson(`${API_BASE}/admin/gmp/closures/${id}`, { method: 'DELETE' }); await loadZonesGuardian(); } catch (err) { alert(err.message); }
     }
 
     loadStats();

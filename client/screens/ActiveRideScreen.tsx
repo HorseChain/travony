@@ -640,7 +640,7 @@ export default function ActiveRideScreen() {
             <View style={[styles.fareLockBadge, { borderColor: Colors.travonyGreen + "40" }]}>
               <Ionicons name="shield-checkmark-outline" size={12} color={Colors.travonyGreen} />
               <ThemedText style={[styles.fareLockBadgeText, { color: Colors.travonyGreen }]}>
-                Your fare is locked at AED {ride.estimatedFare}
+                Your fare is locked at {ride.currency || "USD"} {ride.estimatedFare}
               </ThemedText>
             </View>
           ) : null}
@@ -833,7 +833,7 @@ export default function ActiveRideScreen() {
         <View style={[styles.fareInfo, { borderTopColor: theme.border }]}>
           <View style={styles.fareItem}>
             <ThemedText style={[styles.fareLabel, { color: theme.textSecondary }]}>Fare</ThemedText>
-            <ThemedText style={styles.fareValue}>AED {ride?.estimatedFare || "0.00"}</ThemedText>
+            <ThemedText style={styles.fareValue}>{ride?.currency || "USD"} {ride?.estimatedFare || "0.00"}</ThemedText>
           </View>
           {ride?.otp ? (
             <View style={styles.fareItem}>
@@ -881,7 +881,7 @@ export default function ActiveRideScreen() {
               <Ionicons name="pricetag-outline" size={20} color={theme.primary} />
               <View style={{ flex: 1 }}>
                 <ThemedText style={[styles.poolTitle, { color: theme.text }]}>
-                  Your offer: {ride?.currency || "AED"} {parseFloat(ride?.riderProposedFare || ride?.estimatedFare || "0").toFixed(2)}
+                  Your offer: {ride?.currency || "USD"} {parseFloat(ride?.riderProposedFare || ride?.estimatedFare || "0").toFixed(2)}
                 </ThemedText>
                 <ThemedText style={[styles.poolSubtitle, { color: theme.textSecondary }]}>
                   {offerSecondsLeft !== null && offerSecondsLeft <= 0

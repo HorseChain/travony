@@ -19,16 +19,18 @@
  * every transaction. ANCHOR_NETWORK defaults to "bsc-testnet".
  */
 import { Router } from "express";
-import { desc, eq, and, isNull } from "drizzle-orm";
+import { desc, eq, and, isNull, sql } from "drizzle-orm";
 import { JsonRpcProvider, Wallet, hexlify, toUtf8Bytes, toUtf8String, isHexString } from "ethers";
 import { db } from "./db";
-import { ledgerEntries, ledgerAnchors } from "@shared/schema";
+import { ledgerEntries, ledgerAnchors, merkleBatches } from "@shared/schema";
 
 export const ledgerAnchorRouter = Router();
 
 const NETWORKS = {
   bsc: { chainId: 56, name: "BNB Smart Chain", rpc: "https://bsc-dataseed.bnbchain.org", explorer: "https://bscscan.com" },
   "bsc-testnet": { chainId: 97, name: "BNB Smart Chain Testnet", rpc: "https://data-seed-prebsc-1-s1.bnbchain.org:8545", explorer: "https://testnet.bscscan.com" },
+  polygon: { chainId: 137, name: "Polygon PoS", rpc: "https://polygon-rpc.com", explorer: "https://polygonscan.com" },
+  "polygon-amoy": { chainId: 80002, name: "Polygon Amoy Testnet", rpc: "https://rpc-amoy.polygon.technology", explorer: "https://amoy.polygonscan.com" },
 } as const;
 export type AnchorNetwork = keyof typeof NETWORKS;
 
@@ -68,7 +70,78 @@ export function validateAnchorTransaction(tx: {
 }
 
 export function anchorNetwork(): AnchorNetwork {
-  return process.env.ANCHOR_NETWORK === "bsc" ? "bsc" : "bsc-testnet";
+  const v = process.env.ANCHOR_NETWORK;
+  if (v === "bsc" || v === "polygon" || v === "polygon-amoy") return v;
+  return "bsc-testnet";
+}
+
+export function isMainnetNetwork(n: string): boolean {
+  return n === "bsc" || n === "polygon";
+}
+
+export function explorerBase(chain: string): string | null {
+  return (NETWORKS as Record<string, { explorer: string }>)[chain]?.explorer ?? null;
+}
+
+// --- Merkle batch anchoring (GMP-1) ----------------------------------------
+// Data = TRAVONY2|<batch no>|<batch hash>. The batch hash includes the previous
+// batch hash, so one anchor covers every earlier batch too.
+const MERKLE_PREFIX = "TRAVONY2";
+export function encodeMerkleAnchor(batchNo: number, batchHash: string): string {
+  if (!Number.isInteger(batchNo) || batchNo < 1) throw new Error("batchNo must be a positive integer");
+  if (!HASH_RE.test(batchHash)) throw new Error("batch hash must be 64 lowercase hex characters");
+  return hexlify(toUtf8Bytes(`${MERKLE_PREFIX}|${batchNo}|${batchHash}`));
+}
+export function decodeMerkleAnchor(data: string): { batchNo: number; batchHash: string } | null {
+  if (!isHexString(data)) return null;
+  let text: string;
+  try { text = toUtf8String(data); } catch { return null; }
+  const [p, n, h] = text.split("|");
+  if (p !== MERKLE_PREFIX || !/^[1-9][0-9]*$/.test(n || "") || !HASH_RE.test(h || "")) return null;
+  return { batchNo: Number(n), batchHash: h };
+}
+
+export interface MerkleAnchorDeps {
+  chain: string;
+  send: (data: string) => Promise<string>;
+  receipt: (txHash: string) => Promise<number | null>;
+}
+
+/** One pass: confirm earlier sends, then anchor the newest un-anchored batch. */
+export async function anchorMerkleOnce(d: MerkleAnchorDeps): Promise<"nothing-new" | "sent" | "send-failed" | "waiting"> {
+  const pending = await db.select().from(merkleBatches).where(and(eq(merkleBatches.anchorChain, d.chain), eq(merkleBatches.anchorStatus, "pending")));
+  for (const b of pending) {
+    if (!b.anchorTxHash) continue;
+    const block = await d.receipt(b.anchorTxHash).catch(() => null);
+    if (block != null) await db.update(merkleBatches).set({ anchorStatus: "confirmed", anchorBlock: block }).where(eq(merkleBatches.id, b.id));
+  }
+  // A claim that never got a transaction hash (server stopped mid-send) is released after 15 minutes.
+  await db.update(merkleBatches).set({ anchorStatus: "none", anchorChain: null })
+    .where(and(eq(merkleBatches.anchorStatus, "sending"), isNull(merkleBatches.anchorTxHash), sql`${merkleBatches.createdAt} < now() - interval '15 minutes'`));
+  const [stillWaiting] = await db.select({ id: merkleBatches.id }).from(merkleBatches).where(and(eq(merkleBatches.anchorChain, d.chain), eq(merkleBatches.anchorStatus, "pending"))).limit(1);
+  if (stillWaiting) return "waiting";
+
+  const [latest] = await db.select().from(merkleBatches).where(eq(merkleBatches.anchorStatus, "none")).orderBy(desc(merkleBatches.batchNo)).limit(1);
+  if (!latest) return "nothing-new";
+  const claimed = await db.update(merkleBatches).set({ anchorStatus: "sending", anchorChain: d.chain })
+    .where(and(eq(merkleBatches.id, latest.id), eq(merkleBatches.anchorStatus, "none"))).returning();
+  if (!claimed.length) return "nothing-new";
+  let txHash: string;
+  try {
+    txHash = await d.send(encodeMerkleAnchor(latest.batchNo, latest.batchHash));
+  } catch (err: any) {
+    await db.update(merkleBatches).set({ anchorStatus: "none", anchorChain: null }).where(eq(merkleBatches.id, latest.id));
+    console.error("[Anchor] merkle send failed:", err?.shortMessage || err?.message || err);
+    return "send-failed";
+  }
+  await db.update(merkleBatches).set({ anchorStatus: "pending", anchorTxHash: txHash }).where(eq(merkleBatches.id, latest.id));
+  // Earlier un-anchored batches are covered by this one through the batch-hash chain.
+  await db.update(merkleBatches).set({ anchorStatus: "covered", coveredByBatch: latest.batchNo })
+    .where(and(eq(merkleBatches.anchorStatus, "none"), sql`${merkleBatches.batchNo} < ${latest.batchNo}`));
+  const block = await d.receipt(txHash).catch(() => null);
+  if (block != null) await db.update(merkleBatches).set({ anchorStatus: "confirmed", anchorBlock: block }).where(eq(merkleBatches.id, latest.id));
+  console.log(`[Anchor] merkle batch ${latest.batchNo} anchored on ${d.chain}: ${txHash}`);
+  return "sent";
 }
 
 export interface AnchorDeps {
@@ -178,9 +251,11 @@ export async function runAnchorCheck(): Promise<void> {
   try {
     const bal = await w.provider!.getBalance(w.address);
     lastBalance = (Number(bal) / 1e18).toFixed(5);
-    if (bal === 0n) { lastNote = "The anchor wallet has no BNB for gas, so nothing can be anchored yet."; return; }
-    const result = await anchorOnce(liveDeps(w));
+    if (bal === 0n) { lastNote = "The anchor wallet has no gas funds on this network, so nothing can be anchored yet."; return; }
+    const deps = liveDeps(w);
+    const result = await anchorOnce(deps);
     lastNote = result === "sent" ? "Anchored the latest ledger head." : `Last check: ${result}.`;
+    await anchorMerkleOnce({ chain: deps.chain, send: deps.send, receipt: deps.receipt });
   } catch (err: any) {
     lastNote = "Last check failed; it will retry.";
     console.error("[Anchor] check failed:", err?.shortMessage || err?.message || err);
@@ -266,7 +341,7 @@ ledgerAnchorRouter.get("/api/pqc-ledger/anchors", async (_req, res) => {
       active: !!w,
       network: net.name,
       chain_id: net.chainId,
-      is_mainnet: anchorNetwork() === "bsc",
+      is_mainnet: isMainnetNetwork(anchorNetwork()),
       anchor_address: w ? w.address : null,
       status: w ? lastNote : "Anchoring is not switched on yet.",
       manual_wallet_supported: true,

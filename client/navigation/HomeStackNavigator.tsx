@@ -81,7 +81,7 @@ export type HomeStackParamList = {
   HubDetail: { hubId: string; hubName: string };
   Coffee: undefined;
   ScheduledArrivals: undefined;
-  NameTheMoment: undefined;
+  NameTheMoment: { initialKind?: "airport" | "arrive" | "mosque" } | undefined;
   PrayerRides: undefined;
   // Talking-car persona: public car profile + talk-to-the-car chat
   CarProfile: { vehicleId: string };

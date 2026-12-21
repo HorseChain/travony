@@ -136,6 +136,7 @@ export default function AssistantHomeScreen() {
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [currentLocation, setCurrentLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [pickupAddress, setPickupAddress] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const handledParamsKey = useRef<string | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -176,24 +177,45 @@ export default function AssistantHomeScreen() {
     refetchInterval: litePollMs(20000, liteMode),
   });
 
-  // Quiet location primer — the assistant quotes rides from where you are.
+  // Quiet location primer — auto-detects GPS on open and resolves a readable
+  // worldwide city/street label so quotes and arrivals start from where you are.
   useEffect(() => {
+    let alive = true;
     (async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== "granted") return;
+        if (status !== "granted" || !alive) return;
         const loc = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
         });
-        setCurrentLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude });
+        if (!alive) return;
+        const coords = { lat: loc.coords.latitude, lng: loc.coords.longitude };
+        setCurrentLocation(coords);
+        try {
+          const rev: any = await apiRequest(
+            `/api/moment/reverse-geocode?lat=${encodeURIComponent(coords.lat)}&lng=${encodeURIComponent(coords.lng)}`
+          );
+          if (alive && rev?.address) {
+            setPickupAddress(rev.address);
+            return;
+          }
+        } catch {}
+        try {
+          const native = (await Location.reverseGeocodeAsync({ latitude: coords.lat, longitude: coords.lng }))[0];
+          const label = native ? [native.name || native.street, native.city].filter(Boolean).join(", ") : "";
+          if (alive && label) setPickupAddress(label);
+        } catch {}
       } catch {
-        // location stays null; the assistant will offer the map instead
+        // location stays null; the assistant and arrival planner offer manual search
       }
     })();
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const pickup = currentLocation
-    ? { address: "Current Location", lat: currentLocation.lat, lng: currentLocation.lng }
+    ? { address: pickupAddress || "Current Location", lat: currentLocation.lat, lng: currentLocation.lng }
     : null;
 
   const scrollToEnd = useCallback(() => {
@@ -621,35 +643,40 @@ export default function AssistantHomeScreen() {
     voice.setHandsFree(!voice.handsFree);
   }, [requireAuth, voice]);
 
-  const handleChip = (chip: { id: string; message: string }) => {
+  const handleMomentPill = (act: "airport" | "prayer" | "arrive" | "live") => {
+    if (act === "airport") {
+      navigation.navigate("NameTheMoment", { initialKind: "airport" });
+      return;
+    }
+    if (act === "arrive") {
+      navigation.navigate("NameTheMoment", { initialKind: "arrive" });
+      return;
+    }
+    if (act === "live") {
+      goToDestination("live");
+      return;
+    }
     if (!requireAuth()) return;
-    logEvent(chip.id, true);
-    sendToAssistant(chip.message);
+    logEvent("prayer_ride", true);
+    sendToAssistant("Take me to the nearest mosque before Adhan");
   };
 
-  // Guests see a real, inviting home — tapping anything opens the login sheet.
-  const guestChips = [
-    { id: "guest_ride", icon: "car-outline", label: "Book a ride", message: "I need a ride" },
-    ...(FEATURES.coffee
-      ? [{ id: "guest_coffee", icon: "cafe-outline", label: "Order coffee", message: "I'd like a coffee" }]
-      : []),
-    ...(FEATURES.prayerRides
-      ? [{ id: "guest_prayer", icon: "moon-outline", label: "Prayer ride", message: "Take me to the mosque" }]
-      : []),
-    { id: "guest_places", icon: "compass-outline", label: "Places nearby", message: "What's around me?" },
+  // Calm Water starter pills — same four moments as noderoad.net.
+  const momentPills: Array<{
+    act: "airport" | "prayer" | "arrive" | "live";
+    icon: string;
+    title: string;
+    subtitle: string;
+  }> = [
+    { act: "airport", icon: "airplane-outline", title: "Airport run", subtitle: "I have a flight — when should I leave?" },
+    { act: "prayer", icon: "moon-outline", title: "Prayer ride", subtitle: "Take me to the nearest mosque before Adhan" },
+    { act: "arrive", icon: "time-outline", title: "Arrive on time", subtitle: "I need to be at a place by a time" },
+    { act: "live", icon: "radio-outline", title: "See who's live", subtitle: "Real drivers on the road right now" },
   ];
 
-  const greeting = home?.greeting || "Hello";
-  const subline = home?.subline || "Where to? Ask me anything.";
-  // Server chips are filtered by the client feature switchboard — long-tail
-  // entry points (coffee/prayer/on-time) stay hidden while their flags are off.
-  const hiddenChipIds = [
-    ...(FEATURES.coffee ? [] : ["order_coffee"]),
-    ...(FEATURES.prayerRides ? [] : ["prayer_ride"]),
-    ...(FEATURES.onTimeArrivals ? [] : ["schedule_arrival"]),
-  ];
-  const serverChips = (home?.chips || []).filter((c) => !hiddenChipIds.includes(c.id));
-  const chips = user?.id ? serverChips : guestChips;
+  const firstName = user?.name?.trim().split(/\s+/)[0];
+  const greeting = firstName ? `Hi ${firstName}, where to?` : "Where to?";
+  const subline = pickupAddress ? `Near ${pickupAddress.split(",").slice(0, 2).join(", ")}` : "Prices come from the route, not from the chat.";
   const conversationStarted = messages.length > 0;
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
@@ -761,33 +788,40 @@ export default function AssistantHomeScreen() {
                   {subline}
                 </ThemedText>
               </Animated.View>
-              {chips.length > 0 ? (
-                <Animated.View
-                  entering={FadeInDown.springify().damping(15).delay(240)}
-                  style={styles.starterGrid}
-                >
-                  {chips.slice(0, 4).map((chip) => (
-                    <Pressable
-                      key={chip.id}
-                      onPress={() => handleChip(chip)}
-                      disabled={thinking}
-                      style={({ pressed }) => [
-                        styles.starterCard,
-                        {
-                          backgroundColor: theme.backgroundDefault,
-                          opacity: thinking ? 0.7 : 1,
-                          transform: [{ scale: pressed ? 0.96 : 1 }],
-                        },
-                      ]}
-                    >
-                      <Ionicons name={chip.icon as any} size={18} color={theme.primary} />
-                      <ThemedText style={styles.starterCardText} numberOfLines={2}>
-                        {chip.label}
+              <Animated.View
+                entering={FadeInDown.springify().damping(15).delay(240)}
+                style={styles.starterGrid}
+              >
+                {momentPills.map((pill) => (
+                  <Pressable
+                    key={pill.act}
+                    onPress={() => handleMomentPill(pill.act)}
+                    disabled={thinking}
+                    accessibilityRole="button"
+                    accessibilityLabel={pill.title}
+                    style={({ pressed }) => [
+                      styles.starterCard,
+                      {
+                        backgroundColor: theme.backgroundDefault,
+                        opacity: thinking ? 0.7 : 1,
+                        transform: [{ scale: pressed ? 0.96 : 1 }],
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Ionicons name={pill.icon as any} size={16} color={theme.primary} />
+                        <ThemedText style={styles.starterCardText} numberOfLines={1}>
+                          {pill.title}
+                        </ThemedText>
+                      </View>
+                      <ThemedText style={{ ...Typography.small, color: theme.textMuted }} numberOfLines={3}>
+                        {pill.subtitle}
                       </ThemedText>
-                    </Pressable>
-                  ))}
-                </Animated.View>
-              ) : null}
+                    </View>
+                  </Pressable>
+                ))}
+              </Animated.View>
             </View>
           ) : (
             messages.map((m) =>
@@ -888,7 +922,7 @@ export default function AssistantHomeScreen() {
         >
           <TextInput
             style={[styles.input, { color: theme.text }]}
-            placeholder={FEATURES.coffee ? "Ask for a ride, coffee, anything…" : "Where to? Ask me anything…"}
+            placeholder="Where to, or when do you need to arrive?"
             placeholderTextColor={theme.textMuted}
             value={input}
             onChangeText={setInput}
@@ -897,73 +931,75 @@ export default function AssistantHomeScreen() {
             editable={!thinking}
             keyboardAppearance={isDark ? "dark" : "light"}
           />
-          {voice.handsFreeSupported ? (
-            <Pressable
-              onPress={onHandsFreePress}
-              accessibilityRole="button"
-              accessibilityLabel={voice.handsFree ? "Turn hands-free off" : "Turn hands-free on"}
-              style={({ pressed }) => [
-                styles.sendButton,
-                {
-                  backgroundColor: voice.handsFree ? theme.primary : theme.backgroundSecondary,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons
-                name={voice.handsFree ? "headset" : "headset-outline"}
-                size={18}
-                color={voice.handsFree ? Colors.light.textOnPrimary : theme.text}
-              />
-            </Pressable>
-          ) : null}
-          {voice.supported ? (
-            <Pressable
-              onPress={onMicPress}
-              disabled={voice.state === "processing"}
-              style={({ pressed }) => [
-                styles.sendButton,
-                {
-                  backgroundColor:
+          <View style={styles.inputActions}>
+            {voice.handsFreeSupported ? (
+              <Pressable
+                onPress={onHandsFreePress}
+                accessibilityRole="button"
+                accessibilityLabel={voice.handsFree ? "Turn hands-free off" : "Turn hands-free on"}
+                style={({ pressed }) => [
+                  styles.sendButton,
+                  {
+                    backgroundColor: voice.handsFree ? theme.primary : theme.backgroundSecondary,
+                    opacity: pressed ? 0.7 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={voice.handsFree ? "headset" : "headset-outline"}
+                  size={18}
+                  color={voice.handsFree ? Colors.light.textOnPrimary : theme.text}
+                />
+              </Pressable>
+            ) : null}
+            {voice.supported ? (
+              <Pressable
+                onPress={onMicPress}
+                disabled={voice.state === "processing"}
+                style={({ pressed }) => [
+                  styles.sendButton,
+                  {
+                    backgroundColor:
+                      voice.state === "recording"
+                        ? "#E5484D"
+                        : voice.state === "speaking"
+                          ? theme.primary
+                          : theme.backgroundSecondary,
+                    opacity: pressed || voice.state === "processing" ? 0.7 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
                     voice.state === "recording"
-                      ? "#E5484D"
+                      ? "stop"
                       : voice.state === "speaking"
-                        ? theme.primary
-                        : theme.backgroundSecondary,
-                  opacity: pressed || voice.state === "processing" ? 0.7 : 1,
+                        ? "mic"
+                        : "mic-outline"
+                  }
+                  size={18}
+                  color={
+                    voice.state === "recording" || voice.state === "speaking"
+                      ? Colors.light.textOnPrimary
+                      : theme.text
+                  }
+                />
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={handleSend}
+              disabled={!input.trim() || thinking}
+              style={({ pressed }) => [
+                styles.sendButton,
+                {
+                  backgroundColor: input.trim() && !thinking ? theme.primary : theme.backgroundSecondary,
+                  opacity: pressed ? 0.8 : 1,
                 },
               ]}
             >
-              <Ionicons
-                name={
-                  voice.state === "recording"
-                    ? "stop"
-                    : voice.state === "speaking"
-                      ? "mic"
-                      : "mic-outline"
-                }
-                size={18}
-                color={
-                  voice.state === "recording" || voice.state === "speaking"
-                    ? Colors.light.textOnPrimary
-                    : theme.text
-                }
-              />
+              <Ionicons name="arrow-up" size={18} color={Colors.light.textOnPrimary} />
             </Pressable>
-          ) : null}
-          <Pressable
-            onPress={handleSend}
-            disabled={!input.trim() || thinking}
-            style={({ pressed }) => [
-              styles.sendButton,
-              {
-                backgroundColor: input.trim() && !thinking ? theme.primary : theme.backgroundSecondary,
-                opacity: pressed ? 0.8 : 1,
-              },
-            ]}
-          >
-            <Ionicons name="arrow-up" size={18} color={Colors.light.textOnPrimary} />
-          </Pressable>
+          </View>
         </View>
       </KeyboardAvoidingView>
 
@@ -976,6 +1012,7 @@ export default function AssistantHomeScreen() {
         onNavigate={goToDestination}
         onSignIn={() => openLoginSheet()}
         onOpenRide={(rideId) => navigation.navigate("ActiveRide", { rideId })}
+        locationLabel={pickupAddress}
       />
     </View>
   );
@@ -1192,21 +1229,28 @@ const styles = StyleSheet.create({
     ...Typography.caption,
   },
   inputBar: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: "column",
+    alignItems: "stretch",
     marginHorizontal: Spacing.lg,
     marginTop: Spacing.xs,
     borderRadius: BorderRadius.xl,
     borderWidth: 1,
-    paddingLeft: Spacing.lg,
-    paddingRight: 6,
-    paddingVertical: 6,
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.xs,
+    gap: Spacing.xs,
     ...Shadows.card,
   },
   input: {
-    flex: 1,
+    width: "100%",
     ...Typography.body,
-    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.xs,
+    paddingVertical: Spacing.xs,
+  },
+  inputActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
   },
   sendButton: {
     width: 40,

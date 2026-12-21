@@ -44,7 +44,7 @@ export function hasRideTerms(t: RideTerms | null | undefined): boolean {
  */
 export function RideTermsCard({ terms }: { terms: RideTerms }) {
   const { theme } = useTheme();
-  const cur = terms.currency || "AED";
+  const cur = terms.currency || "USD";
   const locked = terms.lockedDriverPayout != null ? Number(terms.lockedDriverPayout) : null;
   const bonus = terms.multiRiderBonus != null ? Number(terms.multiRiderBonus) : 0;
   const rebate = terms.corridorRebate != null ? Number(terms.corridorRebate) : 0;

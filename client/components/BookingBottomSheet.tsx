@@ -33,6 +33,10 @@ import { useAuthGate } from "@/hooks/useAuthGate";
 import { apiRequest } from "@/lib/query-client";
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
+import {
+  detectRegionFromCoordinates,
+  getDefaultCurrencyForRegion,
+} from "@shared/regionDetect";
 import { isCoordinateInSyria, SYRIA_POPULAR_PLACES } from "@shared/syriaLocationData";
 
 interface PmgthDriver {
@@ -320,24 +324,9 @@ POPULAR_LOCATIONS_BY_REGION["SY"] = POPULAR_LOCATIONS_SY;
 export function getPopularLocationsForRegion(lat?: number, lng?: number) {
   if (typeof lat === "number" && typeof lng === "number") {
     const region = detectRegionFromCoordinates(lat, lng);
-    return POPULAR_LOCATIONS_BY_REGION[region] || POPULAR_LOCATIONS_UAE;
+    return POPULAR_LOCATIONS_BY_REGION[region] || [];
   }
   return POPULAR_LOCATIONS_UAE;
-}
-
-function detectRegionFromCoordinates(lat: number, lng: number): string {
-  if (isCoordinateInSyria(lat, lng)) return "SY";
-  if (lat >= 22.5 && lat <= 26.5 && lng >= 88.0 && lng <= 92.5) return "BD";
-  if (lat >= 6.0 && lat <= 35.5 && lng >= 68.0 && lng <= 97.5) return "IN";
-  if (lat >= 23.5 && lat <= 37.0 && lng >= 60.5 && lng <= 77.5) return "PK";
-  if (lat >= 22.0 && lat <= 26.5 && lng >= 51.0 && lng <= 56.5) return "AE";
-  if (lat >= 5.5 && lat <= 21.0 && lng >= 97.0 && lng <= 106.0) return "TH";
-  if (lat >= 4.5 && lat <= 20.5 && lng >= 95.0 && lng <= 141.5) return "ID";
-  if (lat >= 8.0 && lat <= 22.0 && lng >= 102.0 && lng <= 110.0) return "VN";
-  if (lat >= 4.5 && lat <= 21.0 && lng >= 116.5 && lng <= 127.0) return "PH";
-  if (lat >= 4.0 && lat <= 14.5 && lng >= 2.5 && lng <= 15.0) return "NG";
-  if (lat >= -4.5 && lat <= 5.5 && lng >= 33.5 && lng <= 42.0) return "KE";
-  return "AE";
 }
 
 const paymentMethods = [
@@ -454,7 +443,7 @@ export default function BookingBottomSheet({
   const [isGettingLocation, setIsGettingLocation] = useState(false);
   const [selectedPmgthDriver, setSelectedPmgthDriver] = useState<PmgthDriver | null>(null);
   const [selectedPriority, setSelectedPriority] = useState<"fastest" | "cheapest" | "reliable">("reliable");
-  const [detectedRegion, setDetectedRegion] = useState<string>("AE");
+  const [detectedRegion, setDetectedRegion] = useState<string>((user as any)?.regionCode || "US");
   const [evModeSelected, setEvModeSelected] = useState(false);
   const [shareSelected, setShareSelected] = useState(false);
   // Name Your Fare: rider proposes their own price within server guardrails.
@@ -464,11 +453,11 @@ export default function BookingBottomSheet({
   const tabProgress = useRef(new RNAnimated.Value(0)).current;
 
   useEffect(() => {
-    if (currentLocation) {
-      const region = detectRegionFromCoordinates(currentLocation.lat, currentLocation.lng);
-      setDetectedRegion(region);
+    const ref = pickupLocation || currentLocation;
+    if (ref && Number.isFinite(ref.lat) && Number.isFinite(ref.lng)) {
+      setDetectedRegion(detectRegionFromCoordinates(ref.lat, ref.lng));
     }
-  }, [currentLocation]);
+  }, [pickupLocation?.lat, pickupLocation?.lng, currentLocation?.lat, currentLocation?.lng]);
 
   // Guards against overlapping reverse-geocode calls: only the latest request's
   // result is allowed to write the display address.
@@ -517,7 +506,7 @@ export default function BookingBottomSheet({
     enabled: !!detectedRegion,
   });
 
-  const currencyCode = regionConfig?.currency || "AED";
+  const currencyCode = regionConfig?.currency || getDefaultCurrencyForRegion(detectedRegion);
   const platformFeePct = regionConfig?.platformFeePercent ?? 10;
   const ownerPct = 100 - platformFeePct;
   const fmtPct = (n: number) => (n % 1 === 0 ? n.toFixed(0) : n.toFixed(1));

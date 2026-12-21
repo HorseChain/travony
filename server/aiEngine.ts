@@ -247,7 +247,7 @@ export async function calculateOptimalPrice(
     perMinuteRate = parseFloat(service.perMinuteRate);
   }
 
-  const currency = region?.currency || "AED";
+  const currency = region?.currency || "USD";
   const surgeCap = region?.surgeCap ?? 1.5;
   const platformFeeRate = (region?.platformFeePercent ?? 10) / 100;
 

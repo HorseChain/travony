@@ -125,8 +125,8 @@ export default function InvoiceScreen() {
     if (!ride || !invoice) return;
     
     const fare = ride.actualFare || ride.estimatedFare || "0";
-    const currency = invoice?.currency || ride.currencySymbol || "AED";
-    const message = `Travony Route Receipt\n\nInvoice: ${invoice.invoiceNumber}\nDate: ${formatDate(ride.completedAt || ride.createdAt)}\n\nFrom: ${ride.pickupAddress}\nTo: ${ride.dropoffAddress}\n\nDistance: ${ride.distance || "0"} km\nDuration: ${formatDuration(ride.duration)}\n\nTotal: ${currency} ${fare}\nPayment: ${getPaymentMethodLabel(ride.paymentMethod)}\n\nSigned receipt and public ledger: noderoad.net/ledger`;
+    const currency = invoice?.currency || (ride as any).currency || ride.currencySymbol || "USD";
+    const message = `Travony Route Receipt\n\nInvoice: ${invoice.invoiceNumber}\nDate: ${formatDate(ride.completedAt || ride.createdAt)}\n\nFrom: ${ride.pickupAddress}\nTo: ${ride.dropoffAddress}\n\nDistance: ${ride.distance || "0"} km\nDuration: ${formatDuration(ride.duration)}\n\nTotal: ${currency} ${fare}\nPayment: ${getPaymentMethodLabel(ride.paymentMethod)}\n\nTrip verification: https://noderoad.net/api/v1/verify/trip/${ride.id}`;
     
     try {
       await Share.share({ message });
@@ -182,7 +182,7 @@ export default function InvoiceScreen() {
   const fare = ride.actualFare || ride.estimatedFare || "0";
   const platformFee = ride.platformFee || (parseFloat(fare) * 0.1).toFixed(2);
   const driverEarnings = ride.driverEarnings || (parseFloat(fare) * 0.9).toFixed(2);
-  const currencySymbol = invoice?.currency || ride.currencySymbol || "AED";
+  const currencySymbol = invoice?.currency || (ride as any).currency || ride.currencySymbol || "USD";
 
   return (
     <ThemedView style={styles.container}>

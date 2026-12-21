@@ -186,7 +186,7 @@ export default function DriverVehicleDetailsScreen() {
 
   const scanStartRef = useRef<number | null>(null);
 
-  const userRegion = (user as any)?.regionCode || "BD";
+  const userRegion = (user as any)?.regionCode || "US";
 
   const { data: driverData, isLoading } = useQuery<DriverData>({
     queryKey: ["/api/drivers/me"],
