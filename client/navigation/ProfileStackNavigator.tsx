@@ -16,6 +16,7 @@ import SettingsScreen from "@/screens/SettingsScreen";
 import FindFriendsScreen from "@/screens/FindFriendsScreen";
 import ActivityCentreScreen from "@/screens/ActivityCentreScreen";
 import RewardsScreen from "@/screens/RewardsScreen";
+import HrsScreen from "@/screens/HrsScreen";
 import FollowListScreen from "@/screens/FollowListScreen";
 import ClaudeAgentScreen from "@/screens/ClaudeAgentScreen";
 import NotificationsScreen from "@/screens/NotificationsScreen";
@@ -38,6 +39,7 @@ export type ProfileStackParamList = {
   FindFriends: undefined;
   ActivityCentre: undefined;
   Rewards: undefined;
+  Hrs: undefined;
   FollowList: { mode: "followers" | "following" };
   TravonyAI: undefined;
   Notifications: undefined;
@@ -134,6 +136,11 @@ export default function ProfileStackNavigator() {
         name="Rewards"
         component={RewardsScreen}
         options={{ headerTitle: "Rewards" }}
+      />
+      <Stack.Screen
+        name="Hrs"
+        component={HrsScreen}
+        options={{ headerTitle: "HRS" }}
       />
       <Stack.Screen
         name="FollowList"

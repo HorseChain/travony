@@ -8,6 +8,7 @@ import {
   Platform,
   Linking,
   Share,
+  Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
@@ -167,8 +168,19 @@ export default function GoLiveScreen() {
   const stopMutation = useMutation({
     mutationFn: async () =>
       apiRequest(`/api/agora/streams/${post.id}/stop`, { method: "POST" }),
-    onSuccess: () => {
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: ["/api/social/live"] });
+      // HRS earned for this stream (only when HRS is switched on and the
+      // stream qualified: real trip, moving, at least one viewer).
+      if (post?.id) {
+        try {
+          const r = await apiRequest(`/api/hrs/live-earnings/${post.id}`);
+          if (r?.earnedHrs > 0) {
+            queryClient.invalidateQueries({ queryKey: ["/api/hrs/me"] });
+            Alert.alert(`You earned ${r.earnedHrs} HRS`, "Thanks for going live. See it in Rewards, under HRS.");
+          }
+        } catch {}
+      }
       // Hand the driver straight to the highlight review screen — the server
       // is already turning the stream's best moments into candidate clips.
       const endedPostId = post?.id;

@@ -27,6 +27,8 @@ export interface BookingCardData {
   type: "booking";
   pickup: AssistantPoint;
   dropoff: AssistantPoint;
+  /** Extra stops between pickup and dropoff, in order. */
+  stops?: AssistantPoint[];
   vehicleType: string;
   regionCode: string;
   currency: string;
@@ -189,6 +191,14 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
           {card.pickup.address}
         </ThemedText>
       </View>
+      {(card.stops || []).map((st, i) => (
+        <View key={`stop-${i}`} style={styles.routeRow}>
+          <Ionicons name="ellipse-outline" size={12} color={theme.primary} />
+          <ThemedText style={[styles.routeText, { color: theme.textSecondary }]} numberOfLines={1}>
+            Stop {i + 1}: {st.address}
+          </ThemedText>
+        </View>
+      ))}
       <View style={styles.routeRow}>
         <Ionicons name="location" size={12} color={theme.primary} />
         <ThemedText style={styles.routeText} numberOfLines={1}>

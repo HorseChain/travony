@@ -9,6 +9,9 @@
  * ENABLE_FEATURES environment variable to a comma-separated list (for example
  * ENABLE_FEATURES=coffee,ev) and restart to turn any of them back on.
  *
+ * "hrs" turns on the in-app HRS economy (balances, live earnings, ride rewards,
+ * deposits into the wallet, withdrawals). It is separate from "crypto" (USDT).
+ *
  * "crypto" covers every token / on-chain behavior: Polygon ride recording, USDT
  * and HRS payment choices, USDT withdrawals. Off by default — Travony settles
  * only in fiat / local currency against real completed rides.
@@ -20,6 +23,7 @@ export const SWITCHABLE_FEATURES = [
   "onTimeArrivals",
   "nameYourFare",
   "crypto",
+  "hrs",
 ] as const;
 
 export type ServerFeature = (typeof SWITCHABLE_FEATURES)[number];
@@ -38,4 +42,9 @@ export function serverFeatureEnabled(feature: ServerFeature): boolean {
 /** True only when crypto/on-chain behavior has been explicitly switched back on. */
 export function cryptoEnabled(): boolean {
   return enabled.has("crypto");
+}
+
+/** True when the in-app HRS economy has been switched on (ENABLE_FEATURES=hrs). */
+export function hrsEnabled(): boolean {
+  return enabled.has("hrs");
 }

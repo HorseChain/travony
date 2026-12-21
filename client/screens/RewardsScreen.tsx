@@ -22,6 +22,8 @@ import { useTheme } from "@/hooks/useTheme";
 import { Spacing, BorderRadius, Typography } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
 import { apiRequest } from "@/lib/query-client";
+import { useNavigation } from "@react-navigation/native";
+import type { HrsOverview } from "@/screens/HrsScreen";
 
 const COIN_COLOR = "#F5B301";
 const DIAMOND_COLOR = "#20D5EC";
@@ -96,6 +98,10 @@ export default function RewardsScreen() {
   const headerHeight = useHeaderHeight();
   const queryClient = useQueryClient();
   const invalidate = useRewardsInvalidate();
+  const navigation = useNavigation<any>();
+  // HRS card appears only when the server has HRS switched on.
+  const hrsQuery = useQuery<HrsOverview>({ queryKey: ["/api/hrs/me"] });
+  const hrs = hrsQuery.data?.enabled ? hrsQuery.data : null;
 
   const [modalStep, setModalStep] = useState<ModalStep>("closed");
   const [ethAddress, setEthAddress] = useState("");
@@ -254,6 +260,24 @@ export default function RewardsScreen() {
         }}
         scrollIndicatorInsets={{ bottom: tabBarInset }}
       >
+        {hrs ? (
+          <Pressable
+            onPress={() => navigation.navigate("Hrs")}
+            style={[styles.balanceCard, { backgroundColor: "#8B4513", flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: Spacing.lg }]}
+          >
+            <View>
+              <ThemedText style={{ color: "#fff", opacity: 0.85 }}>Your HRS</ThemedText>
+              <ThemedText style={{ color: "#fff", fontSize: 26, fontWeight: "800" }}>
+                {(hrs.balanceHrs ?? 0).toLocaleString("en-US", { maximumFractionDigits: 4 })}
+              </ThemedText>
+              <ThemedText style={{ color: "#fff", opacity: 0.85, fontSize: 13 }}>
+                Earn while live and on every paid trip
+              </ThemedText>
+            </View>
+            <Ionicons name="chevron-forward" size={22} color="#fff" />
+          </Pressable>
+        ) : null}
+
         {/* Balances */}
         <View style={[styles.balanceCard, { backgroundColor: theme.backgroundElevated }]}>
           <View style={styles.balanceRow}>

@@ -38,6 +38,7 @@ import {
 } from "./replit_integrations/audio/client";
 import { translateKeepingDigits } from "./whatsappRiderBot";
 import * as brain from "./bookingBrain";
+import { guestTurn, cleanGuestHistory } from "./assistantGuest";
 
 export const voiceRouter: RouterType = Router();
 
@@ -133,6 +134,8 @@ function speechFactsForCard(card: any): string {
       if (Number.isFinite(km) && Number.isFinite(mins)) {
         s += `, about ${Math.round(mins)} minutes for ${km} kilometers`;
       }
+      const stopCount = Array.isArray(card.stops) ? card.stops.length : 0;
+      if (stopCount > 0) s += `, with ${stopCount} extra stop${stopCount === 1 ? "" : "s"} on the way`;
       s += ". Say yes to book it, or no to skip.";
       return s;
     }
@@ -141,6 +144,20 @@ function speechFactsForCard(card: any): string {
       const currency = String(card.currency || "").slice(0, 5);
       if (!Number.isFinite(bal)) return "";
       return `Your wallet balance is ${bal.toFixed(2)} ${currency}.`;
+    }
+    case "quote": {
+      const fares = (Array.isArray(card.estimates) ? card.estimates : [])
+        .map((e: any) => Number(e?.fare))
+        .filter((n: number) => Number.isFinite(n));
+      const mins = Number(card.durationMin);
+      const km = Number(card.distanceKm);
+      if (fares.length === 0) return "";
+      const currency = String(card.currency || "").slice(0, 5);
+      let s = `Prices start from ${Math.min(...fares).toFixed(2)} ${currency}`;
+      if (Number.isFinite(km) && Number.isFinite(mins)) {
+        s += `, about ${Math.round(mins)} minutes for ${km} kilometers`;
+      }
+      return s + ".";
     }
     case "places": {
       const places = Array.isArray(card.places) ? card.places : [];
@@ -223,8 +240,8 @@ voiceRouter.post("/api/voice/turn", async (req: any, res) => {
     const rawHistory: any[] = Array.isArray(req.body.history) ? req.body.history : [];
     const history: HistoryEntry[] = rawHistory
       .filter((h) => (h.role === "user" || h.role === "assistant") && typeof h.text === "string" && h.text.trim())
-      .slice(-10)
-      .map((h) => ({ role: h.role as "user" | "assistant", text: h.text.trim().slice(0, 400) }));
+      .slice(-12)
+      .map((h) => ({ role: h.role as "user" | "assistant", text: h.text.trim().slice(0, 700) }));
 
     const pickup: Point | null =
       req.body.pickup &&
@@ -638,5 +655,65 @@ voiceRouter.post("/api/ridelink/voice-turn", async (req: any, res) => {
   } catch (error: any) {
     console.error("[voice] link turn failed:", error);
     res.status(500).json({ message: error.message || "Voice failed" });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/assistant/guest-voice — spoken turn for the signed-out chat on
+// noderoad.net. Same guest brain as the typed chat; public, so it shares the
+// per-IP and global STT/TTS caps with the /ride page.
+// ---------------------------------------------------------------------------
+voiceRouter.post("/api/assistant/guest-voice", async (req: any, res) => {
+  const tStart = Date.now();
+  const ip = req.ip || req.socket?.remoteAddress || "?";
+  if (voiceGlobalExhausted()) {
+    return res.status(429).json({ message: "Voice is busy right now — please try again shortly." });
+  }
+  if (!allowVoiceIp(ip)) return res.status(429).json({ message: "Too many voice requests — slow down." });
+  if (!bumpVoiceGlobal()) {
+    return res.status(429).json({ message: "Voice is busy right now — please try again shortly." });
+  }
+  try {
+    const audioB64 = typeof req.body.audio === "string" ? req.body.audio : "";
+    if (!audioB64) return res.status(400).json({ message: "audio (base64) is required" });
+
+    let transcript = "";
+    let sttMs = 0;
+    try {
+      ({ transcript, sttMs } = await transcribeBase64(audioB64));
+    } catch (err: any) {
+      if (err?.status === 413) return res.status(413).json({ message: "Audio too large" });
+      throw err;
+    }
+
+    const speak = async (englishSpeech: string) => {
+      const speech = await speakInRiderLanguage(englishSpeech, transcript || "");
+      return { speech, audio: await synthesize(speech) };
+    };
+
+    if (!transcript) {
+      const { speech, audio } = await speak(DIDNT_CATCH);
+      return res.json({ transcript: "", reply: DIDNT_CATCH, speech, cards: [], followUps: [], audio, audioMime: audio ? "audio/mpeg" : null });
+    }
+
+    const pickup = parseLinkPoint(req.body.pickup);
+    const result = await guestTurn(
+      toTurnText(transcript),
+      pickup ? { address: "Current location", lat: pickup.lat, lng: pickup.lng } : null,
+      null,
+      cleanGuestHistory(req.body.history)
+    );
+    const { speech, audio } = await speak(`${result.reply} ${speechFactsForCard(result.cards[0])}`.trim());
+    console.log(`[voice] guest-turn ip=${ip} stt=${sttMs}ms total=${Date.now() - tStart}ms intent=${result.intent}`);
+    res.json({
+      transcript,
+      ...result,
+      speech,
+      audio,
+      audioMime: audio ? "audio/mpeg" : null,
+    });
+  } catch (error: any) {
+    console.error("[voice] guest turn failed:", error);
+    res.status(500).json({ message: "Voice hit a snag — please try again, or type instead." });
   }
 });

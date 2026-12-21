@@ -5,6 +5,7 @@ import { storage } from "./storage";
 import { randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import { v4 as uuidv4 } from "uuid";
 import { findOptimalDrivers, calculateOptimalPrice, getOptimalRideMatch } from "./aiEngine";
+import { parseStops, priceRoute, pricingVehicleType } from "./multiStop";
 import {
   getHrsBalance,
   getHrsTokenInfo,
@@ -147,6 +148,7 @@ import { networkStatsRouter } from "./networkStats";
 import { socialRouter } from "./socialRoutes";
 import { matchRouter, startMatchAgent } from "./matchAgent";
 import { rewardsRouter, qualifyReferralsForRide } from "./rewardsRoutes";
+import { hrsRouter, awardRideCompletion } from "./hrsEconomy";
 import { agoraRouter, startAgoraViewerLoop, endStreamsForRide } from "./agoraStreaming";
 import { rideSafetyRouter, scheduleSafetyReport, startSafetyReportReconciler } from "./rideSafety";
 import { streamHighlightsRouter } from "./streamHighlights";
@@ -1108,6 +1110,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         req.body.estimatedFare = pricing.total.toFixed(2);
       }
 
+      // Multi-stop: extra stops between pickup and the final drop-off. They are
+      // validated here and the whole route is re-priced on the server, so the
+      // client's estimatedFare is never trusted for a multi-stop ride.
+      const extraStops = parseStops(req.body.stops);
+      req.body.stops = null;
+      if (extraStops.length > 0) {
+        if (![pLat, pLng, dLat, dLng].every(Number.isFinite)) {
+          return res.status(400).json({ message: "Valid pickup and drop-off coordinates are required for a ride with stops." });
+        }
+        const routePrice = await priceRoute(
+          [
+            { address: String(req.body.pickupAddress || "Pickup"), lat: pLat, lng: pLng },
+            ...extraStops,
+            { address: String(req.body.dropoffAddress || "Drop-off"), lat: dLat, lng: dLng },
+          ],
+          pricingVehicleType(originalServiceType),
+          createRegionCode,
+        );
+        req.body.estimatedFare = routePrice.fare.toFixed(2);
+        req.body.distance = routePrice.distanceKm.toFixed(2);
+        req.body.duration = routePrice.durationMin;
+        req.body.stops = JSON.stringify(extraStops);
+      }
+
       // Safe Driver (Gulf): a vetted driver drives the RIDER'S OWN car. This is
       // strictly region-gated — the SERVER-derived region config must actually
       // offer an active safe_driver type, so a client can't request it in a
@@ -1878,6 +1904,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         } catch (settleErr: any) {
           console.error(`[Settlement] ride ${ride.id} settlement failed (reconciler will retry):`, settleErr?.message || settleErr);
         }
+
+        // HRS ride rewards: only for a real, paid, completed ride (same gate as
+        // settlement); fire-and-forget, idempotent, capped. Off unless "hrs" is on.
+        awardRideCompletion(ride.id).catch((err) =>
+          console.error("[HRS] ride reward failed:", err?.message || err),
+        );
 
         // Dedicated-driver contracts: count this real completed ride toward
         // the driver's open contract, if any (fire-and-forget; never blocks
@@ -6014,6 +6046,61 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // The rider's current trip for the chat sidebar: a ride still being arranged
+  // or under way, or one that finished/was cancelled in the last 24 hours (so the
+  // completion is visible after the driver ends the trip, even after a refresh).
+  app.get("/api/me/current-ride", requireAuth, async (req: any, res) => {
+    try {
+      const userId = req.userId;
+      const LIVE = ["pending", "accepted", "arriving", "in_progress", "started"];
+      const rides = await storage.getRidesByCustomer(userId);
+      const ts = (r: any) => new Date(r.completedAt || r.cancelledAt || r.createdAt || 0).getTime();
+      const live = rides
+        .filter((r) => LIVE.includes(r.status))
+        .sort((a, b) => new Date(b.createdAt as any).getTime() - new Date(a.createdAt as any).getTime())[0];
+      const recent = rides
+        .filter((r) => (r.status === "completed" || r.status === "cancelled") && Date.now() - ts(r) < 24 * 3600 * 1000)
+        .sort((a, b) => ts(b) - ts(a))[0];
+      const ride: any = live || recent;
+      if (!ride) return res.json({ ride: null });
+
+      let driverName: string | null = null;
+      let vehicle: string | null = null;
+      if (ride.driverId) {
+        try {
+          const d = await storage.getDriver(ride.driverId);
+          if (d?.userId) driverName = (await storage.getUser(d.userId))?.name || null;
+          if (ride.vehicleId) {
+            const v: any = await storage.getVehicle(ride.vehicleId);
+            if (v) vehicle = [v.color, v.make, v.model].filter(Boolean).join(" ") || null;
+          }
+        } catch {
+          // Driver details are best-effort.
+        }
+      }
+      res.json({
+        ride: {
+          id: ride.id,
+          status: ride.status,
+          pickupAddress: ride.pickupAddress,
+          dropoffAddress: ride.dropoffAddress,
+          stops: parseStops(ride.stops),
+          fare: ride.actualFare || ride.estimatedFare || null,
+          currency: ride.currency || "AED",
+          paymentMethod: ride.paymentMethod,
+          distanceKm: ride.distance ? Number(ride.distance) : null,
+          driverName,
+          vehicle,
+          createdAt: ride.createdAt,
+          completedAt: ride.completedAt,
+          cancelledAt: ride.cancelledAt,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ============ QUICK WIN FEATURES ============
 
   // Trip Sharing - Generate shareable link for ride tracking
@@ -8652,6 +8739,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(matchRouter);
   startMatchAgent();
   app.use(rewardsRouter);
+  app.use(hrsRouter);
   app.use(agoraRouter);
   app.use(rideSafetyRouter);
   startSafetyReportReconciler();

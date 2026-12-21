@@ -112,16 +112,39 @@
   .box input { flex:1; min-width:0; border:0; outline:0; background:none; color:var(--ink); font:inherit; min-height:40px; }
   .send { width:42px; height:42px; border-radius:50%; border:0; background:var(--accent); color:var(--accent-ink); display:grid; place-items:center; }
   .send:disabled { opacity:.4; }
+  .mic { width:42px; height:42px; border-radius:50%; border:1px solid var(--line); background:var(--card); color:var(--ink); display:grid; place-items:center; flex:none; }
+  .mic svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .mic[hidden] { display:none; }
+  .mic.rec { background:var(--danger); border-color:var(--danger); color:#fff; animation:micpulse 1.2s ease-in-out infinite; }
+  .mic.work { opacity:.6; }
+  .mic.say { border-color:var(--accent); color:var(--accent); }
+  @keyframes micpulse { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb,var(--danger) 45%,transparent); } 50% { box-shadow:0 0 0 8px transparent; } }
+  @media (prefers-reduced-motion: reduce) { .mic.rec { animation:none; } }
+  .vstate { max-width:720px; margin:6px auto 0; text-align:center; font-size:13px; color:var(--dim); min-height:18px; }
   .note { max-width:720px; margin:6px auto 0; text-align:center; font-size:12px; color:var(--dim); }
   .toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:12px; opacity:0; pointer-events:none; transition:opacity .2s; max-width:90vw; }
   .toast.show { opacity:1; }
 
+  .mic.on { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); }
+  .cur { margin:14px 0 0; padding:12px; border-radius:16px; background:var(--card); border:1px solid var(--line); }
+  .cur[hidden] { display:none; }
+  .cur .k { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); display:flex; align-items:center; gap:6px; }
+  .cur .st { font-weight:800; font-size:17px; margin:4px 0 2px; letter-spacing:-.2px; }
+  .cur .sub { font-size:14px; color:var(--dim); overflow-wrap:anywhere; }
+  .cur .fare { font-weight:800; font-size:20px; margin-top:6px; }
+  .cur .done { color:var(--accent); }
+  .cur button { margin-top:10px; width:100%; min-height:38px; border-radius:999px; border:1px solid var(--line); background:var(--panel); font-weight:600; }
+  .cur .pulse { width:8px; height:8px; border-radius:50%; background:var(--accent); animation:pulse2 1.6s infinite; }
+  @keyframes pulse2 { 50% { opacity:.3; } }
+  .strip { display:none; width:100%; border:0; border-bottom:1px solid var(--line); background:color-mix(in srgb,var(--accent) 12%,var(--bg)); padding:9px 14px; text-align:left; font-size:14px; font-weight:600; min-height:40px; }
+  .strip[hidden] { display:none !important; }
   .scrim { display:none; }
   @media (max-width: 820px) {
     .side { position:fixed; inset:0 auto 0 0; z-index:20; transform:translateX(-102%); transition:transform .22s ease; width:min(84vw,320px); box-shadow:var(--shadow); }
     .app.open .side { transform:none; }
     .app.open .scrim { display:block; position:fixed; inset:0; z-index:15; background:rgba(0,0,0,.45); }
     .top { display:flex; }
+    .strip { display:block; }
     .starters { grid-template-columns:1fr; }
     .hero { padding-top:6vh; }
   }
@@ -133,6 +156,8 @@
   <aside class="side" id="side" aria-label="Menu">
     <div class="brand"><span class="dot"></span>Travony</div>
     <button class="newchat" id="newChat" type="button">＋ New chat</button>
+    <section class="cur" id="cur" aria-label="Current ride" aria-live="polite" hidden></section>
+    <section class="cur" id="hrsBox" aria-label="Your HRS" hidden></section>
     <div id="histWrap" hidden>
       <div class="hist-h">Recent</div>
     </div>
@@ -155,6 +180,7 @@
       <div class="brand" style="padding:0"><span class="dot"></span>Travony</div>
       <button class="icon" id="newTop" type="button" aria-label="Start a new chat">✎</button>
     </div>
+    <button class="strip" id="strip" type="button" hidden></button>
     <div class="scroll" id="scroll" aria-live="polite">
       <div class="col" id="log">
         <section class="hero" id="hero">
@@ -174,8 +200,11 @@
       <div class="box">
         <label class="sr" for="inp">Message Travony</label>
         <input id="inp" type="text" maxlength="300" placeholder="Ask Travony…" enterkeyhint="send" />
+        <button class="mic" id="micBtn" type="button" aria-label="Talk to Travony" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+        <button class="mic" id="hfBtn" type="button" aria-pressed="false" aria-label="Hands-free conversation" title="Hands-free: talk without tapping" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"></path><rect x="3" y="14" width="4" height="6" rx="1.5"></rect><rect x="17" y="14" width="4" height="6" rx="1.5"></rect></svg></button>
         <button class="send" id="sendBtn" type="submit" aria-label="Send">➤</button>
       </div>
+      <div class="vstate" id="vstate" role="status" aria-live="polite"></div>
       <div class="note">Prices come from the route, not from the chat.</div>
     </form>
   </main>
@@ -189,6 +218,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var log = $("log"), scroll = $("scroll"), inp = $("inp"), sendBtn = $("sendBtn");
   var token = "", me = null, convId = null, pickup = null, busy = false, history = [];
+  var latestBooking = null, pendingBook = null, vpending = null;
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function toast(m) { var t = $("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove("show"); }, 5000); }
@@ -214,7 +244,7 @@
     if (me) {
       box.appendChild(el("div", "who", me.name || "You"));
       var b = el("button", null, "Sign out"); b.type = "button";
-      b.onclick = function () { if (confirm("Sign out of Travony on this browser?")) { setToken(""); me = null; newChat(); renderMe(); renderHistory([]); } };
+      b.onclick = function () { if (confirm("Sign out of Travony on this browser?")) { setToken(""); me = null; renderCurrent(null); $("hrsBox").hidden = true; newChat(); renderMe(); renderHistory([]); } };
       box.appendChild(b);
     } else {
       var s = el("button", null, "Sign in or sign up"); s.type = "button"; s.onclick = startGoogle; box.appendChild(s);
@@ -226,7 +256,19 @@
     if (!token) { renderMe(); return Promise.resolve(); }
     return api("/api/auth/me").then(function (d) { me = d && d.user ? d.user : null; if (!me) setToken(""); })
       .catch(function (e) { if (e.status === 401 || e.status === 403) setToken(""); me = null; })
-      .then(function () { renderMe(); if (me) loadHistory(); });
+      .then(function () { renderMe(); if (me) { loadHistory(); loadCurrent(); loadHrs(); } });
+  }
+  /* ---------- HRS balance (shown only when the server has HRS switched on) ---------- */
+  function loadHrs() {
+    var box = $("hrsBox");
+    api("/api/hrs/me").then(function (d) {
+      if (!d || !d.enabled) { box.hidden = true; return; }
+      box.textContent = "";
+      var k = el("div", "k", "Your HRS"); box.appendChild(k);
+      box.appendChild(el("div", "fare", Number(d.balanceHrs || 0).toLocaleString(undefined, { maximumFractionDigits: 4 })));
+      box.appendChild(el("div", "sub", "Earned today " + Number(d.earnedTodayHrs || 0).toLocaleString(undefined, { maximumFractionDigits: 4 }) + ". Cash out in the T Ride app."));
+      box.hidden = false;
+    }).catch(function () { box.hidden = true; });
   }
   (function handleReturn() {
     var qp = new URLSearchParams(location.search), g = qp.get("gauth");
@@ -346,6 +388,7 @@
     p.appendChild(el("div", "big", money(c.currency, c.fare)));
     p.appendChild(el("div", "meta", c.distanceKm + " km · about " + c.durationMin + " min" + (c.surgeMultiplier > 1.05 ? " · " + c.surgeMultiplier + "x demand" : "")));
     var r1 = el("div", "route"); r1.appendChild(el("i")); r1.appendChild(el("span", null, c.pickup.address)); p.appendChild(r1);
+    (c.stops || []).forEach(function (st) { var rs = el("div", "route"); rs.appendChild(el("i")); rs.appendChild(el("span", null, "Stop: " + st.address)); p.appendChild(rs); });
     var r2 = el("div", "route to"); r2.appendChild(el("i")); r2.appendChild(el("span", null, c.dropoff.address)); p.appendChild(r2);
     card.appendChild(p);
     var a = el("div", "actions"); var seg = el("div", "seg");
@@ -361,13 +404,25 @@
     no.onclick = function () { a.remove(); seg.remove(); card.appendChild(el("div", "pad meta", "No problem. Just ask when you're ready.")); };
     ok.onclick = function () {
       if (ok.disabled) return; ok.disabled = true; ok.textContent = "Booking…"; err.hidden = true;
-      api("/api/rides", { method: "POST", body: JSON.stringify(Object.assign({}, c.confirmPayload, { customerId: me.id, paymentMethod: pay })) })
+      // The authenticated session identifies the rider. Never send a cached
+      // profile's ID or allow a quote payload to override that identity.
+      var payload = Object.assign({}, c.confirmPayload, { paymentMethod: pay });
+      delete payload.customerId;
+      api("/api/rides", { method: "POST", body: JSON.stringify(payload) })
         .then(function (ride) {
           var id = ride && (ride.id || (ride.ride && ride.ride.id));
-          card.textContent = ""; card.appendChild(rideStatusBody(id));
+          card.textContent = ""; card.appendChild(rideStatusBody(id)); loadCurrent();
         }).catch(function (e) { ok.disabled = false; ok.textContent = "Confirm ride"; err.textContent = e.message; err.hidden = false; });
     };
     a.appendChild(seg); a.appendChild(no); a.appendChild(ok); card.appendChild(a); card.appendChild(err);
+    /* A spoken "yes" presses this very Confirm button — one booking path only. */
+    latestBooking = {
+      ok: ok, no: no,
+      confirm: function (pm) {
+        if (pm === "wallet" && canWallet) { pay = "wallet"; var all = seg.children; for (var i = 0; i < all.length; i++) all[i].setAttribute("aria-pressed", all[i].textContent === "Wallet" ? "true" : "false"); }
+        ok.click();
+      }
+    };
     return card;
   }
   var STATUS = { pending: "Finding your driver…", accepted: "Driver on the way", arriving: "Driver arriving", in_progress: "On the road", started: "On the road", completed: "Trip completed", cancelled: "Cancelled" };
@@ -380,12 +435,53 @@
       api("/api/rides/" + id).then(function (r) {
         big.textContent = STATUS[r.status] || r.status;
         if (r.dropoffAddress) sub.textContent = "To " + r.dropoffAddress;
+        if (r.status === "completed") { var f = r.actualFare || r.estimatedFare; if (f) sub.textContent += " · Fare " + money(r.currency, parseFloat(f)); }
         if (r.status === "completed" || r.status === "cancelled") stop = true;
       }).catch(function () {}).then(function () { if (!stop) setTimeout(tick, 8000); });
     }
     setTimeout(tick, 1500); return wrap;
   }
   function rideStatusCard(id, card) { card.appendChild(rideStatusBody(id)); return card; }
+
+  /* ---------- current ride (sidebar) ---------- */
+  var DISMISS = "travonyDismissedRide", lastCur = null, curTimer = null;
+  var LIVE = { pending: 1, accepted: 1, arriving: 1, in_progress: 1, started: 1 };
+  function dismissed(id) { try { return localStorage.getItem(DISMISS) === id; } catch (e) { return false; } }
+  function dismiss(id) { try { localStorage.setItem(DISMISS, id); } catch (e) {} }
+  function stopsText(r) { var n = (r.stops || []).length; return n ? " · " + n + (n === 1 ? " stop" : " stops") : ""; }
+  function renderCurrent(r) {
+    var box = $("cur"), strip = $("strip"); box.textContent = "";
+    if (r && !LIVE[r.status] && dismissed(r.id)) r = null;
+    if (lastCur && r && lastCur.id === r.id && lastCur.status !== r.status) {
+      if (r.status === "completed") {
+        var fare = r.fare ? " Fare " + money(r.currency, parseFloat(r.fare)) + "." : "";
+        addAssistant("Your trip to " + r.dropoffAddress.split(",")[0] + " is complete." + fare + " Thank you for riding with Travony.", [], [], false);
+        toast("Trip completed");
+      } else if (r.status === "cancelled") toast("Your ride was cancelled.");
+      else if (r.status === "accepted") toast("A driver accepted your ride.");
+    }
+    lastCur = r;
+    if (!r) { box.hidden = true; strip.hidden = true; return; }
+    var live = !!LIVE[r.status];
+    var k = el("div", "k"); if (live) k.appendChild(el("span", "pulse")); k.appendChild(el("span", null, live ? "Current ride" : "Last ride")); box.appendChild(k);
+    var label = STATUS[r.status] || r.status;
+    box.appendChild(el("div", "st" + (r.status === "completed" ? " done" : ""), label));
+    box.appendChild(el("div", "sub", "To " + r.dropoffAddress + stopsText(r)));
+    if (r.driverName) box.appendChild(el("div", "sub", "Driver: " + r.driverName + (r.vehicle ? " · " + r.vehicle : "")));
+    if (r.fare && (r.status === "completed" || live)) box.appendChild(el("div", "fare", (r.status === "completed" ? "" : "Est. ") + money(r.currency, parseFloat(r.fare))));
+    if (r.status === "completed" && r.paymentMethod) box.appendChild(el("div", "sub", "Paid by " + r.paymentMethod));
+    if (!live) { var d = el("button", null, "Dismiss"); d.type = "button"; d.onclick = function () { dismiss(r.id); renderCurrent(null); }; box.appendChild(d); }
+    box.hidden = false;
+    strip.hidden = false; strip.textContent = label + " · To " + r.dropoffAddress.split(",")[0];
+    strip.onclick = function () { $("app").classList.add("open"); };
+  }
+  function loadCurrent() {
+    clearTimeout(curTimer);
+    if (!me) { renderCurrent(null); return; }
+    api("/api/me/current-ride").then(function (d) { renderCurrent(d.ride || null); }).catch(function () {})
+      .then(function () { if (me) curTimer = setTimeout(loadCurrent, lastCur && LIVE[lastCur.status] ? 8000 : 45000); });
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && me) loadCurrent(); });
 
   /* ---------- sending ---------- */
   function locate() {
@@ -398,6 +494,7 @@
   }
   function send(text, destination) {
     text = (text || "").trim(); if (!text || busy) return;
+    if (vstateName === "say") stopSay();
     stripChips(); addUser(text); setBusy(true); var t = typing();
     locate().then(function () {
       var body = { text: text, pickup: pickup, destination: destination, history: history.slice(-10) };
@@ -408,7 +505,9 @@
       history.push({ role: "user", text: text }); history.push({ role: "assistant", text: d.reply || "" });
       if (d.conversationId) { convId = d.conversationId; loadHistory(); }
       var cards = d.cards || (d.card ? [d.card] : []);
+      latestBooking = null;
       addAssistant(d.reply, cards, d.followUps, true);
+      pendingBook = latestBooking; vpending = pendingBook ? { type: "booking" } : null;
       if (d.signInRequired && !me) { var m = log.lastChild; var a = el("div", "chips"); var b = el("button", "chip", "Sign in"); b.type = "button"; b.onclick = startGoogle; a.appendChild(b); m.appendChild(a); }
     }).catch(function (e) {
       t.remove();
@@ -416,6 +515,128 @@
       else addAssistant(e.message || "I hit a snag. Please try again.", [], [], false);
     }).then(function () { setBusy(false); inp.focus(); });
   }
+
+
+  /* ---------- voice ---------- */
+  var micBtn = $("micBtn"), vstate = $("vstate");
+  var SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+  var rec = null, chunks = [], mstream = null, recTimer = null, ttsEl = null, vstateName = "idle";
+  var canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  var hfBtn = $("hfBtn"), hf = false, hfEmpty = 0, ac = null, vadTimer = null, discard = false;
+  if (canRecord) { micBtn.hidden = false; hfBtn.hidden = false; }
+  function vset(name, text) {
+    vstateName = name;
+    micBtn.classList.toggle("rec", name === "rec"); micBtn.classList.toggle("work", name === "work"); micBtn.classList.toggle("say", name === "say");
+    micBtn.setAttribute("aria-label", name === "rec" ? "Stop and send" : name === "say" ? "Stop speaking" : "Talk to Travony");
+    vstate.textContent = text || "";
+  }
+  function primeAudio() { if (!ttsEl) ttsEl = new Audio(); ttsEl.src = SILENT; var p = ttsEl.play(); if (p && p.catch) p.catch(function () {}); }
+  function stopSay() { if (ttsEl) { try { ttsEl.pause(); } catch (e) {} } if (vstateName === "say") vset("idle", ""); }
+  /* Hands-free: after a reply, listen again; a pause in speech ends the turn. */
+  function afterTurn() { if (hf && vstateName === "idle") setTimeout(function () { if (hf && vstateName === "idle" && !busy) startRec(); }, 450); }
+  function stopVad() { if (vadTimer) { clearInterval(vadTimer); vadTimer = null; } }
+  function startVad(stream) {
+    stopVad();
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state === "suspended") ac.resume();
+      var an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaStreamSource(stream).connect(an);
+      var buf = new Uint8Array(an.fftSize), heard = false, t0 = Date.now(), last = t0;
+      vadTimer = setInterval(function () {
+        an.getByteTimeDomainData(buf);
+        var sum = 0; for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; sum += v * v; }
+        var now = Date.now();
+        if (Math.sqrt(sum / buf.length) > 0.045) { heard = true; last = now; }
+        if (heard && now - last > 1400) { stopVad(); stopRec(false); }
+        else if (!heard && now - t0 > 12000) { stopVad(); hfEmpty++; if (hfEmpty >= 3) { hfOff("Hands-free paused. Tap the headset to start again."); } else stopRec(true); }
+      }, 100);
+    } catch (e) { /* no analyser: fall back to tap-to-send */ }
+  }
+  function hfOff(msg) {
+    hf = false; hfBtn.classList.remove("on"); hfBtn.setAttribute("aria-pressed", "false"); stopVad();
+    if (vstateName === "rec") stopRec(true); else vset("idle", msg || "");
+    if (msg) vstate.textContent = msg;
+  }
+  hfBtn.onclick = function () {
+    if (hf) { hfOff("Hands-free is off."); return; }
+    hf = true; hfEmpty = 0; hfBtn.classList.add("on"); hfBtn.setAttribute("aria-pressed", "true");
+    primeAudio(); if (ac && ac.state === "suspended") ac.resume();
+    if (vstateName === "say") stopSay();
+    if (vstateName === "idle" && !busy) startRec();
+  };
+  function playReply(b64, mime) {
+    if (!ttsEl) ttsEl = new Audio();
+    ttsEl.onended = ttsEl.onerror = function () { if (vstateName === "say") { vset("idle", ""); afterTurn(); } };
+    ttsEl.src = "data:" + (mime || "audio/mpeg") + ";base64," + b64;
+    vset("say", "Speaking… tap the mic to stop");
+    var p = ttsEl.play(); if (p && p.catch) p.catch(function () { vset("idle", ""); afterTurn(); });
+  }
+  function stopTracks() { if (mstream) { mstream.getTracks().forEach(function (t) { t.stop(); }); mstream = null; } }
+  function startRec() {
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+      mstream = s; chunks = [];
+      var types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+      var mt = ""; for (var i = 0; i < types.length; i++) { if (MediaRecorder.isTypeSupported(types[i])) { mt = types[i]; break; } }
+      rec = mt ? new MediaRecorder(s, { mimeType: mt }) : new MediaRecorder(s);
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = function () {
+        stopTracks(); stopVad();
+        if (discard) { discard = false; vset("idle", hf ? "Listening…" : ""); afterTurn(); return; }
+        var blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        if (blob.size < 1500) { vset("idle", hf ? "Listening…" : "I didn't hear anything. Tap the mic and try again."); afterTurn(); return; }
+        hfEmpty = 0; sendVoice(blob);
+      };
+      rec.start(); vset("rec", hf ? "Listening… just talk, I'll answer when you pause" : "Listening… tap again to send");
+      recTimer = setTimeout(function () { stopRec(false); }, 30000);
+      if (hf) startVad(s);
+    }).catch(function () { hf = false; hfBtn.classList.remove("on"); vset("idle", "Microphone access is blocked. Allow it in your browser to talk."); });
+  }
+  function stopRec(silent) { clearTimeout(recTimer); if (rec && rec.state !== "inactive") { discard = silent === true; if (!discard) vset("work", "Thinking…"); rec.stop(); } }
+  function blobToB64(blob) {
+    return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { var u = String(r.result); res(u.slice(u.indexOf(",") + 1)); }; r.onerror = rej; r.readAsDataURL(blob); });
+  }
+  function runAction(a, prev) {
+    if (!a) return;
+    if (a.type === "confirm_booking") {
+      if (prev && document.body.contains(prev.ok.parentNode || prev.ok) && !prev.ok.disabled) prev.confirm(a.paymentMethod);
+      else addAssistant("That quote is gone. Ask me for a new one.", [], [], false);
+    } else if (a.type === "decline_booking") {
+      if (prev && !prev.no.disabled) prev.no.click();
+    } else if (a.type === "cancel_ride" && a.rideId) {
+      api("/api/rides/" + a.rideId, { method: "PATCH", body: JSON.stringify({ status: "cancelled" }) })
+        .then(function () { toast("Your ride was cancelled."); })
+        .catch(function (e) { addAssistant(e.message || "I couldn't cancel from here. Open the ride card to cancel.", [], [], false); });
+    }
+  }
+  function sendVoice(blob) {
+    stripChips(); setBusy(true);
+    Promise.all([blobToB64(blob), locate()]).then(function (a) {
+      var body = { audio: a[0], pickup: pickup, history: history.slice(-10) };
+      if (me) { var n = new Date(); body.pending = vpending; body.conversationId = convId; body.hour = n.getHours(); body.dow = n.getDay(); body.tzOffset = -n.getTimezoneOffset(); body.wantAudio = true; }
+      return api(me ? "/api/voice/turn" : "/api/assistant/guest-voice", { method: "POST", body: JSON.stringify(body) });
+    }).then(function (d) {
+      var prev = pendingBook;
+      if (d.transcript) { addUser(d.transcript); history.push({ role: "user", text: d.transcript }); history.push({ role: "assistant", text: d.reply || "" }); }
+      if (d.conversationId) { convId = d.conversationId; loadHistory(); }
+      var cards = d.cards || (d.card ? [d.card] : []);
+      latestBooking = null;
+      addAssistant(d.reply, cards, d.followUps, true);
+      pendingBook = latestBooking; vpending = d.pending || (pendingBook ? { type: "booking" } : null);
+      if (d.signInRequired && !me) { var m = log.lastChild; var ch = el("div", "chips"); var b = el("button", "chip", "Sign in"); b.type = "button"; b.onclick = startGoogle; ch.appendChild(b); m.appendChild(ch); }
+      runAction(d.action, prev);
+      if (d.audio) playReply(d.audio, d.audioMime); else { vset("idle", ""); afterTurn(); }
+    }).catch(function (e) {
+      vset("idle", ""); afterTurn();
+      if (e.status === 401 && me) { setToken(""); me = null; renderMe(); renderHistory([]); addAssistant("Your session ended. Please sign in again.", [], [], false); }
+      else addAssistant(e.message || "Voice hit a snag. Please try again, or type instead.", [], [], false);
+    }).then(function () { setBusy(false); });
+  }
+  micBtn.onclick = function () {
+    if (vstateName === "rec") { stopRec(false); return; }
+    if (vstateName === "work" || busy) return;
+    if (vstateName === "say") stopSay();
+    primeAudio(); startRec();
+  };
 
   /* ---------- wiring ---------- */
   function closeMenu() { $("app").classList.remove("open"); }

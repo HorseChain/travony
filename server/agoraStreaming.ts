@@ -782,11 +782,20 @@ export async function endAgoraStream(
     .update(ridePosts)
     .set({ endedAt: new Date(), isLive: false })
     .where(and(...conditions))
-    .returning({ id: ridePosts.id, rideId: ridePosts.rideId, createdAt: ridePosts.createdAt });
+    .returning({ id: ridePosts.id, rideId: ridePosts.rideId, createdAt: ridePosts.createdAt, userId: ridePosts.userId });
   // Only clean up in-memory state when the stream actually ended — a
   // host_lost attempt beaten by a concurrent heartbeat must not erase the
   // fresh liveness data.
   if (!updated) return false;
+  // HRS live earnings: paid once per stream, only for a real moving ride with
+  // at least one viewer. Needs the peak viewer count, so it runs before the
+  // in-memory state below is cleared. Never blocks ending the stream.
+  try {
+    const { awardLiveStream } = await import("./hrsEconomy");
+    await awardLiveStream(updated, new Date(), getPeakViewerCount(postId));
+  } catch (err: any) {
+    console.error("[HRS] live earning failed:", err?.message || err);
+  }
   // Safety layer: a host that vanished mid-motion is a flagged moment; a
   // normal stop just clears the in-memory motion state. Awaited (with its own
   // error guard) so "stream ended" implies its safety events are persisted —

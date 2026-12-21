@@ -21,7 +21,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Location from "expo-location";
-import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
+import { useNavigation, useRoute, useFocusEffect, RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -600,6 +600,27 @@ export default function AssistantHomeScreen() {
     await voice.startRecording();
   }, [requireAuth, sendVoiceTurn, voice]);
 
+  // Hands-free: each finished utterance goes through the same voice turn as a
+  // tapped mic; listening resumes by itself after the reply.
+  useEffect(() => {
+    voice.setOnUtterance((rec) => {
+      sendVoiceTurn(rec);
+    });
+    return () => voice.setOnUtterance(null);
+  }, [sendVoiceTurn, voice.setOnUtterance]);
+
+  // Leaving this screen (opening a trip, wallet…) stops hands-free listening.
+  useFocusEffect(
+    useCallback(() => {
+      return () => voice.setHandsFree(false);
+    }, [voice.setHandsFree])
+  );
+
+  const onHandsFreePress = useCallback(() => {
+    if (!requireAuth()) return;
+    voice.setHandsFree(!voice.handsFree);
+  }, [requireAuth, voice]);
+
   const handleChip = (chip: { id: string; message: string }) => {
     if (!requireAuth()) return;
     logEvent(chip.id, true);
@@ -827,22 +848,28 @@ export default function AssistantHomeScreen() {
         </ScrollView>
 
         {/* Voice status strip */}
-        {voice.state === "recording" || voice.state === "speaking" || voice.micDenied ? (
+        {voice.state === "recording" || voice.state === "speaking" || voice.micDenied || voice.handsFree ? (
           <View style={styles.voiceStatusRow}>
             {voice.state === "recording" ? (
               <>
                 <View style={styles.recordingDot} />
                 <ThemedText style={[styles.voiceStatusText, { color: theme.textSecondary }]}>
-                  Listening — speak any language, tap ■ to send
+                  {voice.handsFree
+                    ? "Listening — just talk, I'll answer when you pause"
+                    : "Listening — speak any language, tap ■ to send"}
                 </ThemedText>
               </>
             ) : voice.state === "speaking" ? (
               <ThemedText style={[styles.voiceStatusText, { color: theme.textSecondary }]}>
                 Speaking — tap the mic to interrupt
               </ThemedText>
-            ) : (
+            ) : voice.micDenied ? (
               <ThemedText style={[styles.voiceStatusText, { color: theme.textMuted }]}>
                 Microphone unavailable — you can type instead
+              </ThemedText>
+            ) : (
+              <ThemedText style={[styles.voiceStatusText, { color: theme.textMuted }]}>
+                Hands-free is on
               </ThemedText>
             )}
           </View>
@@ -870,6 +897,26 @@ export default function AssistantHomeScreen() {
             editable={!thinking}
             keyboardAppearance={isDark ? "dark" : "light"}
           />
+          {voice.handsFreeSupported ? (
+            <Pressable
+              onPress={onHandsFreePress}
+              accessibilityRole="button"
+              accessibilityLabel={voice.handsFree ? "Turn hands-free off" : "Turn hands-free on"}
+              style={({ pressed }) => [
+                styles.sendButton,
+                {
+                  backgroundColor: voice.handsFree ? theme.primary : theme.backgroundSecondary,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name={voice.handsFree ? "headset" : "headset-outline"}
+                size={18}
+                color={voice.handsFree ? Colors.light.textOnPrimary : theme.text}
+              />
+            </Pressable>
+          ) : null}
           {voice.supported ? (
             <Pressable
               onPress={onMicPress}
@@ -928,6 +975,7 @@ export default function AssistantHomeScreen() {
         onOpenConversation={openConversation}
         onNavigate={goToDestination}
         onSignIn={() => openLoginSheet()}
+        onOpenRide={(rideId) => navigation.navigate("ActiveRide", { rideId })}
       />
     </View>
   );

@@ -269,3 +269,62 @@ export function isValidEthAddress(address: string): boolean {
 export function isHrsInitialized(): boolean {
   return initialized;
 }
+
+/**
+ * Look up one on-chain HRS transfer by transaction hash. Returns every HRS
+ * Transfer log in that transaction so the caller can match recipient + exact
+ * amount. Never trusts anything except the mined receipt.
+ */
+export async function getHrsTransfersInTx(txHash: string): Promise<{
+  found: boolean;
+  success: boolean;
+  confirmations: number;
+  blockTime: number | null;
+  transfers: Array<{ from: string; to: string; valueMicro: number }>;
+  error?: string;
+}> {
+  const empty = { found: false, success: false, confirmations: 0, blockTime: null, transfers: [] as any[] };
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return { ...empty, error: "Invalid transaction hash" };
+  try {
+    const p = await getProvider();
+    const receipt = await p.getTransactionReceipt(txHash);
+    if (!receipt) return empty;
+    const iface = new ethers.Interface(HRS_ABI);
+    const transfers: Array<{ from: string; to: string; valueMicro: number }> = [];
+    for (const log of receipt.logs) {
+      if (log.address.toLowerCase() !== HRS_CONTRACT_ADDRESS.toLowerCase()) continue;
+      try {
+        const parsed = iface.parseLog({ topics: [...log.topics], data: log.data });
+        if (parsed?.name !== "Transfer") continue;
+        transfers.push({
+          from: String(parsed.args[0]).toLowerCase(),
+          to: String(parsed.args[1]).toLowerCase(),
+          valueMicro: Number(parsed.args[2]),
+        });
+      } catch {
+        continue;
+      }
+    }
+    const block = await p.getBlock(receipt.blockNumber);
+    return {
+      found: true,
+      success: receipt.status === 1,
+      confirmations: await receipt.confirmations(),
+      blockTime: block?.timestamp ?? null,
+      transfers,
+    };
+  } catch (error: any) {
+    return { ...empty, error: error.message };
+  }
+}
+
+/** Platform wallet ETH balance (for gas checks before a withdrawal). */
+export async function getPlatformEthBalance(): Promise<number | null> {
+  if (!platformAddress) return null;
+  try {
+    const p = await getProvider();
+    return Number(ethers.formatEther(await p.getBalance(platformAddress)));
+  } catch {
+    return null;
+  }
+}

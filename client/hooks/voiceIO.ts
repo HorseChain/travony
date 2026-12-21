@@ -16,6 +16,8 @@ export interface VoiceIO {
   stop(): Promise<VoiceRecording | null>;
   play(base64: string, mime: string, onDone: () => void): Promise<void>;
   stopPlayback(): void;
+  /** Current input level in dBFS while recording (about -160 quiet … 0 loud), or null when unknown. */
+  level(): number | null;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -120,6 +122,10 @@ export function useVoiceIO(): VoiceIO {
           } catch {}
           audioRef.current = null;
         }
+      },
+
+      level() {
+        return null;
       },
     };
   }

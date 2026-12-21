@@ -1,5 +1,4 @@
 import { Router } from "express";
-import OpenAI from "openai";
 import { Router as RouterType } from "express";
 import { storage } from "./storage";
 import { db } from "./db";
@@ -19,6 +18,8 @@ import { detectRegionFromCoordinates, getRegionByCode } from "./regionService";
 import { getRiderDestinationSuggestions } from "./intentEngine";
 import { searchPlaces } from "./bookingBrain";
 import { COFFEE_MENU } from "./coffeeService";
+import { brainRespond, type BrainContext } from "./assistantBrain";
+import { priceRoute } from "./multiStop";
 
 const router: RouterType = Router();
 
@@ -46,45 +47,6 @@ export async function getSessionUser(req: any) {
   return session;
 }
 
-// ---------- lazy OpenAI (same degrade-to-deterministic pattern as carAgent) ----------
-let _openai: OpenAI | null = null;
-let _openaiInitFailed = false;
-function getOpenAI(): OpenAI | null {
-  if (_openai) return _openai;
-  if (_openaiInitFailed) return null;
-  try {
-    if (!process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
-      _openaiInitFailed = true;
-      return null;
-    }
-    _openai = new OpenAI({
-      apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-      baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-    });
-    return _openai;
-  } catch (err) {
-    console.error("[assistant] OpenAI init failed, using keyword parser:", err);
-    _openaiInitFailed = true;
-    return null;
-  }
-}
-
-// Shared system context for all LLM calls in this assistant.
-const TRAVONY_SYSTEM_CONTEXT = `You are the Travony AI assistant, the friendly front door of the Travony ride-hailing app. Travony is an intelligent mobility network operating in the UAE, Saudi Arabia, Kuwait, and Bahrain.
-
-What you can help riders with:
-- Booking rides (economy, SUV, and local vehicle types depending on the city)
-- Going to saved home or work addresses in one tap
-- Ordering coffee and Gulf drinks (Karak Tea, Arabic Coffee, etc.) for delivery or pickup
-- Prayer rides — completely free, volunteer drivers take riders to mosques
-- Scheduled arrivals — book a ride that guarantees you arrive somewhere on time
-- Viewing wallet balance and transaction history
-- Checking current and past ride history
-
-Pricing: transparent 10% platform commission, dynamic pricing based on demand and time of day. Fares shown in local currency (AED, SAR, KWD, BHD). Never promise a specific price — show a quote card instead.
-
-Personality: warm, clear, and concise. One or two sentences max unless the user asks for detail. Never mention blockchain, crypto, tokens, or coins. Never invent numbers — when the user needs a fare or balance, say you'll pull it up and let the system card show the real figure.`;
-
 // ---------- closed intent set ----------
 const INTENTS = [
   "book_ride",
@@ -109,7 +71,10 @@ type AssistantIntent = (typeof INTENTS)[number];
 interface ParsedMessage {
   intent: AssistantIntent;
   destination: string | null;
+  /** All places in order (final last) when the brain heard several stops. */
+  destinations?: string[];
   reply: string | null; // LLM-phrased; must pass the honesty guard or is dropped
+  fromBrain?: boolean; // true when the language model produced this parse
 }
 
 // Fast deterministic keyword parser. Chip taps send exact phrases, and common
@@ -193,89 +158,51 @@ function replyIsHonest(reply: string): boolean {
 
 export type HistoryEntry = { role: "user" | "assistant"; text: string };
 
-async function llmParse(text: string, history: HistoryEntry[] = []): Promise<ParsedMessage | null> {
-  const client = getOpenAI();
-  if (!client) return null;
-  try {
-    // Build multi-turn context: last 6 history entries + current message.
-    const historyMessages = history.slice(-6).map((h) => ({
-      role: h.role as "user" | "assistant",
-      content: h.text.slice(0, 300),
-    }));
-
-    const response = await client.chat.completions.create({
-      model: "gpt-4o",
-      messages: [
-        {
-          role: "system",
-          content: `${TRAVONY_SYSTEM_CONTEXT}
-
-Your task here: map the user's LATEST message to EXACTLY ONE intent from this closed set:
-${INTENTS.join(", ")}
-
-Meanings: book_ride = wants a ride somewhere (put the destination phrase, if any, in "destination"); go_home = wants to go to their saved home; go_work = saved work; order_coffee = coffee/drinks; prayer_ride = mosque/prayer rides; schedule_arrival = arrive somewhere on time / scheduled rides; wallet = balance, payments, top-up; ride_history = past trips, receipts, invoices; active_ride = asking about their current ride/driver; open_map = wants to pick a place on the map; live_now = wants to see or watch who is live right now; go_live = wants to start their own live broadcast; rewards = coins, daily check-in, missions; open_settings = profile, account, privacy or settings; open_help = wants customer support or to report a problem; help = anything else including general questions about Travony.
-
-Also write "reply": ONE short, warm sentence acknowledging the request. STRICT RULES for reply: no numbers or digits of any kind, no prices, no promises about timing, no emojis.
-
-Respond ONLY as JSON: {"intent": string, "destination": string|null, "reply": string}`,
-        },
-        ...historyMessages,
-        { role: "user", content: text.slice(0, 500) },
-      ],
-      response_format: { type: "json_object" },
-      max_tokens: 150,
-      temperature: 0.3,
-    });
-    const raw = response.choices[0]?.message?.content || "{}";
-    const parsed = JSON.parse(raw);
-    const intent: AssistantIntent = INTENTS.includes(parsed.intent) ? parsed.intent : "help";
-    const destination =
-      typeof parsed.destination === "string" && parsed.destination.trim()
-        ? parsed.destination.trim().slice(0, 200)
-        : null;
-    let reply: string | null =
-      typeof parsed.reply === "string" && parsed.reply.trim() ? parsed.reply.trim().slice(0, 240) : null;
-    if (reply && !replyIsHonest(reply)) reply = null;
-    return { intent, destination, reply };
-  } catch (err) {
-    console.error("[assistant] LLM parse failed, using keyword parser:", err);
-    return null;
-  }
+async function llmParse(
+  text: string,
+  history: HistoryEntry[] = [],
+  ctx: BrainContext
+): Promise<ParsedMessage | null> {
+  const r = await brainRespond({ text, history, ctx, intents: INTENTS, replyOk: replyIsHonest });
+  if (!r) return null;
+  return {
+    intent: INTENTS.includes(r.intent as AssistantIntent) ? (r.intent as AssistantIntent) : "help",
+    destination: r.destination,
+    destinations: r.destinations,
+    reply: r.reply,
+    fromBrain: true,
+  };
 }
 
-// For general/conversational messages (help intent) — the LLM writes a full
-// reply using the conversation history. The honesty guard still applies.
-export async function conversationalReply(text: string, history: HistoryEntry[]): Promise<string | null> {
-  const client = getOpenAI();
-  if (!client) return null;
-  try {
-    const historyMessages = history.slice(-8).map((h) => ({
-      role: h.role as "user" | "assistant",
-      content: h.text.slice(0, 400),
-    }));
+// For general conversation — the brain writes a full reply using the whole
+// conversation. The honesty guard still applies (one rewrite, then null).
+export async function conversationalReply(
+  text: string,
+  history: HistoryEntry[],
+  ctx: BrainContext = { signedIn: false }
+): Promise<string | null> {
+  const r = await brainRespond({ text, history, ctx, intents: ["help"], chatOnly: true, replyOk: replyIsHonest });
+  return r?.reply || null;
+}
 
-    const response = await client.chat.completions.create({
-      model: "gpt-4o",
-      messages: [
-        {
-          role: "system",
-          content: `${TRAVONY_SYSTEM_CONTEXT}
-
-The user is having a general conversation with you — not booking a ride right now. Answer naturally and helpfully. Keep replies short (1-3 sentences). STRICT RULES: no numbers or digits, no specific prices, no emojis, no crypto vocabulary.`,
-        },
-        ...historyMessages,
-        { role: "user", content: text.slice(0, 500) },
-      ],
-      max_tokens: 200,
-      temperature: 0.6,
-    });
-    const reply = response.choices[0]?.message?.content?.trim() || null;
-    if (reply && !replyIsHonest(reply)) return null;
-    return reply;
-  } catch (err) {
-    console.error("[assistant] conversational reply failed:", err);
-    return null;
-  }
+// How a message is understood. Short, unambiguous messages and chip taps take
+// the instant keyword path. Anything longer, or phrased as a question, goes to
+// the brain first so "what's the best way to get to the airport?" is a
+// conversation, not a booking for "the airport". The keyword parser is also the
+// fallback whenever the brain is unavailable.
+export async function parseMessage(
+  text: string,
+  history: HistoryEntry[],
+  ctx: BrainContext
+): Promise<ParsedMessage> {
+  const kw = keywordParse(text);
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  const looksLikeQuestion = /\?\s*$/.test(text.trim()) || /^(what|why|how|when|where|who|which|is|are|do|does|can|could|should|tell|explain)\b/i.test(text.trim());
+  const keywordIsSure = !!kw && words <= 6 && !(looksLikeQuestion && (kw.intent === "book_ride" || kw.intent === "help"));
+  if (keywordIsSure && kw) return kw;
+  const smart = await llmParse(text, history, ctx);
+  if (smart) return smart;
+  return kw || { intent: "help", destination: null, reply: null };
 }
 
 // ---------- deterministic quote builder ----------
@@ -303,12 +230,17 @@ function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): num
 // the client will POST to /api/rides when (and only when) the rider taps
 // Confirm. The rides endpoint re-derives region and fees from pickup coords
 // server-side, so this payload is a convenience, not a trust surface.
-export async function buildBookingCard(userId: string, pickup: Point, dropoff: Point) {
+export async function buildBookingCard(
+  userId: string,
+  pickup: Point,
+  dropoff: Point,
+  stops: Point[] = []
+) {
   const regionCode = detectRegionFromCoordinates(pickup.lat, pickup.lng);
   const region = await getRegionByCode(regionCode).catch(() => null);
   const vehicleType = region?.vehicleTypes?.[0]?.type || "economy";
 
-  const pricing = await calculateOptimalPrice(
+  let pricing = await calculateOptimalPrice(
     pickup.lat,
     pickup.lng,
     dropoff.lat,
@@ -317,8 +249,26 @@ export async function buildBookingCard(userId: string, pickup: Point, dropoff: P
     regionCode
   );
 
-  const dist = distanceKm(pickup.lat, pickup.lng, dropoff.lat, dropoff.lng);
-  const duration = Math.round(dist * 3);
+  let dist = distanceKm(pickup.lat, pickup.lng, dropoff.lat, dropoff.lng);
+  let duration = Math.round(dist * 3);
+
+  // Several stops: price the whole route leg by leg on the server. POST
+  // /api/rides prices it again from the same stops, so this is a preview only.
+  if (stops.length > 0) {
+    const rp = await priceRoute([pickup, ...stops, dropoff], vehicleType, regionCode);
+    pricing = {
+      ...pricing,
+      total: rp.fare,
+      platformFee: rp.platformFee,
+      driverEarnings: rp.driverEarnings,
+      baseFare: rp.baseFare,
+      distanceCharge: rp.distanceCharge,
+      timeCharge: rp.timeCharge,
+      priceExplanation: rp.priceExplanation,
+    };
+    dist = rp.distanceKm;
+    duration = rp.durationMin;
+  }
 
   const combinedMultiplier = Math.min(
     pricing.demandMultiplier * pricing.timeOfDayMultiplier * pricing.trafficMultiplier,
@@ -332,6 +282,7 @@ export async function buildBookingCard(userId: string, pickup: Point, dropoff: P
     type: "booking" as const,
     pickup,
     dropoff,
+    stops: stops.map((p) => ({ address: p.address, lat: p.lat, lng: p.lng })),
     vehicleType,
     regionCode,
     currency: pricing.currency,
@@ -350,6 +301,9 @@ export async function buildBookingCard(userId: string, pickup: Point, dropoff: P
       dropoffAddress: dropoff.address,
       dropoffLat: dropoff.lat.toString(),
       dropoffLng: dropoff.lng.toString(),
+      ...(stops.length > 0
+        ? { stops: stops.map((p) => ({ address: p.address, lat: p.lat, lng: p.lng })) }
+        : {}),
       serviceTypeId: vehicleType,
       estimatedFare: pricing.total.toFixed(2),
       distance: Number(dist.toFixed(2)),
@@ -432,7 +386,14 @@ export async function resolveDestination(
     // "take me to Dubai Mall" works for a first-time rider too. Same
     // deterministic geocoding the booking brain uses everywhere else.
     try {
-      const places = await searchPlaces(query, near || undefined, 3);
+      let places = await searchPlaces(query, near || undefined, 3);
+      if (places.length === 0) {
+        // Maps often don't know "Terminal 3" or "Gate B"; retry with the venue itself.
+        const simpler = query.replace(/\b(terminal|gate|entrance|door)\s*\w+\b/gi, "").replace(/\s{2,}/g, " ").trim();
+        if (simpler && simpler.toLowerCase() !== query.trim().toLowerCase()) {
+          places = await searchPlaces(simpler, near || undefined, 3);
+        }
+      }
       if (places.length === 1) {
         return {
           resolved: { address: places[0].address, lat: places[0].lat, lng: places[0].lng },
@@ -838,6 +799,48 @@ router.get("/api/assistant/home", async (req: any, res) => {
 // the typed endpoint below AND the voice endpoint (server/voiceAssistant.ts),
 // so voice and text follow exactly the same honesty and card rules.
 // ============================================================================
+// Who the brain is talking to — first name, whether home/work are saved, and
+// whether a ride is in progress. Facts only; nothing the brain could turn into
+// a number.
+async function buildBrainContext(userId: string, hour: number): Promise<BrainContext> {
+  try {
+    const [user, saved, active, rides] = await Promise.all([
+      storage.getUser(userId),
+      storage.getSavedAddresses(userId),
+      findActiveRide(userId),
+      storage.getRidesByCustomer(userId),
+    ]);
+    const has = (label: string) => saved.some((a) => (a.label || "").toLowerCase() === label);
+    const completed = rides
+      .filter((r) => r.status === "completed")
+      .sort((a, b) => new Date(b.createdAt as any).getTime() - new Date(a.createdAt as any).getTime());
+    const recentPlaces: string[] = [];
+    for (const r of completed) {
+      const place = (r.dropoffAddress || "").split(",")[0].trim().slice(0, 60);
+      if (place && !recentPlaces.includes(place)) recentPlaces.push(place);
+      if (recentPlaces.length >= 5) break;
+    }
+    return {
+      signedIn: true,
+      firstName: (user?.name || "").split(" ")[0] || null,
+      hasHome: has("home"),
+      hasWork: has("work"),
+      activeRideStatus: active?.status || null,
+      activeRideDestination: active ? (active.dropoffAddress || "").split(",")[0].trim().slice(0, 60) : null,
+      savedPlaceLabels: saved
+        .map((a) => (a.label || "").trim().slice(0, 30))
+        .filter(Boolean)
+        .slice(0, 8),
+      recentPlaces,
+      completedTrips: completed.length,
+      localHour: hour,
+    };
+  } catch (err) {
+    console.error("[assistant] brain context failed:", err);
+    return { signedIn: true, localHour: hour };
+  }
+}
+
 export interface AssistantTurnInput {
   text: string;
   pickup: Point | null;
@@ -883,11 +886,12 @@ export async function runAssistantTurn(
 
   // 1) Parse: explicit destination beats everything, then keyword fast-path,
   // then LLM for free text.
-  let parsed: ParsedMessage | null = explicitDest
-    ? { intent: "book_ride", destination: null, reply: null }
-    : keywordParse(text);
-  if (!parsed) parsed = await llmParse(text, history);
-  if (!parsed) parsed = { intent: "help", destination: null, reply: null };
+  let parsed: ParsedMessage;
+  if (explicitDest) {
+    parsed = { intent: "book_ride", destination: null, reply: null };
+  } else {
+    parsed = await parseMessage(text, history, await buildBrainContext(userId, hour));
+  }
 
     // 2) Deterministic executor.
     let reply = parsed.reply || "";
@@ -956,6 +960,34 @@ export async function runAssistantTurn(
             card = { type: "action", action: "open_map", label: "Pick on map" };
             if (!reply) reply = "Where to? Pick your destination on the map and I'll get you a quote.";
           }
+          break;
+        }
+        // Several stops: resolve each place, then quote the whole trip as one ride.
+        if (parsed.destinations && parsed.destinations.length > 1) {
+          if (!pickup) {
+            reply = needPickupReply;
+            card = { type: "action", action: "open_map", label: "Pick on map" };
+            break;
+          }
+          const points: Point[] = [];
+          let unclear: string | null = null;
+          for (const name of parsed.destinations.slice(0, 4)) {
+            const r = await resolveDestination(userId, name, hour, dow, tzOffset, pickup);
+            if (r.resolved) points.push(r.resolved);
+            else {
+              unclear = name;
+              break;
+            }
+          }
+          if (unclear || points.length < 2) {
+            reply = `I couldn't pin down "${unclear || "one of those places"}". Tell me the full name or area for it and I'll plan the whole trip again.`;
+            card = { type: "action", action: "open_map", label: "Pick on map" };
+            break;
+          }
+          const finalStop = points[points.length - 1];
+          card = await buildBookingCard(userId, pickup, finalStop, points.slice(0, -1));
+          loggedDestination = finalStop;
+          if (!reply) reply = "Here's your trip with all the stops:";
           break;
         }
         const { resolved, options } = await resolveDestination(userId, parsed.destination, hour, dow, tzOffset, pickup);
@@ -1073,7 +1105,11 @@ export async function runAssistantTurn(
       default: {
         if (!reply) {
           // Try a full conversational reply using history context.
-          const aiReply = await conversationalReply(text, history);
+          // The brain already wrote its answer in the parse call; only ask
+          // again when the parse came from the keyword path.
+          const aiReply = parsed.fromBrain
+            ? null
+            : await conversationalReply(text, history, await buildBrainContext(userId, hour));
           reply = aiReply ||
             "I can book rides, take you home, order coffee, set up prayer rides and on-time arrivals, and show your wallet or trips. Just tell me what you need.";
         }
@@ -1128,14 +1164,14 @@ router.post("/api/assistant/message", async (req: any, res) => {
     const session = await getSessionUser(req);
     if (!session) return res.status(401).json({ message: "Authentication required" });
 
-    const text = typeof req.body.text === "string" ? req.body.text.trim().slice(0, 500) : "";
+    const text = typeof req.body.text === "string" ? req.body.text.trim().slice(0, 700) : "";
     if (!text) return res.status(400).json({ message: "Message text is required" });
 
     const rawHistory: any[] = Array.isArray(req.body.history) ? req.body.history : [];
     const history: HistoryEntry[] = rawHistory
       .filter((h) => (h.role === "user" || h.role === "assistant") && typeof h.text === "string" && h.text.trim())
-      .slice(-10)
-      .map((h) => ({ role: h.role as "user" | "assistant", text: h.text.trim().slice(0, 400) }));
+      .slice(-12)
+      .map((h) => ({ role: h.role as "user" | "assistant", text: h.text.trim().slice(0, 700) }));
 
     const parsePoint = (raw: any, fallbackLabel: string): Point | null =>
       raw && Number.isFinite(parseFloat(raw.lat)) && Number.isFinite(parseFloat(raw.lng))

@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, integer, decimal, boolean, timestamp, pgEnum, primaryKey, unique, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, bigint, decimal, boolean, timestamp, pgEnum, primaryKey, unique, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -212,6 +212,9 @@ export const rides = pgTable("rides", {
   dropoffAddress: text("dropoff_address").notNull(),
   dropoffLat: decimal("dropoff_lat", { precision: 10, scale: 8 }).notNull(),
   dropoffLng: decimal("dropoff_lng", { precision: 11, scale: 8 }).notNull(),
+  // Extra stops between pickup and dropoff, as JSON [{address,lat,lng}]. Server-validated and
+  // priced at booking; null for ordinary two-point rides.
+  stops: text("stops"),
   status: rideStatusEnum("status").default("pending").notNull(),
   estimatedFare: decimal("estimated_fare", { precision: 10, scale: 2 }),
   actualFare: decimal("actual_fare", { precision: 10, scale: 2 }),
@@ -3035,3 +3038,71 @@ export const agentArrivalMoments = pgTable("agent_arrival_moments", {
   unique("agent_arrival_moments_key_idem_uq").on(t.keyId, t.idempotencyKey),
   index("agent_arrival_moments_arrival_idx").on(t.arrivalId),
 ]);
+
+
+// ---------------------------------------------------------------------------
+// HRS in-app economy. Balances are whole micro-HRS (1 HRS = 1,000,000) so no
+// floating point ever touches token amounts. Every balance move is a ledger
+// row; UNIQUE(user, kind, ref) is the idempotency wall for rewards.
+// ---------------------------------------------------------------------------
+export const hrsAccounts = pgTable("hrs_accounts", {
+  userId: varchar("user_id").primaryKey().references(() => users.id),
+  balanceMicro: bigint("balance_micro", { mode: "number" }).default(0).notNull(),
+  lifetimeEarnedMicro: bigint("lifetime_earned_micro", { mode: "number" }).default(0).notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const hrsLedger = pgTable("hrs_ledger", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  // live_earn | ride_reward_rider | ride_reward_driver | withdraw | withdraw_refund
+  kind: text("kind").notNull(),
+  amountMicro: bigint("amount_micro", { mode: "number" }).notNull(),
+  refId: text("ref_id").notNull(),
+  meta: text("meta"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  unique("hrs_ledger_user_kind_ref_unique").on(table.userId, table.kind, table.refId),
+  index("hrs_ledger_user_created_idx").on(table.userId, table.createdAt),
+  index("hrs_ledger_kind_created_idx").on(table.kind, table.createdAt),
+]);
+
+export const hrsDepositIntents = pgTable("hrs_deposit_intents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  // Exact amount the rider must send. The random last digits make it unique
+  // among open intents, so nobody can claim someone else's transfer.
+  amountMicro: bigint("amount_micro", { mode: "number" }).notNull(),
+  rateAedPerHrs: decimal("rate_aed_per_hrs", { precision: 18, scale: 8 }).notNull(),
+  creditAed: decimal("credit_aed", { precision: 12, scale: 2 }).notNull(),
+  status: text("status").default("pending").notNull(), // pending | credited | expired
+  txHash: varchar("tx_hash"),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  creditedAt: timestamp("credited_at"),
+}, (table) => [
+  uniqueIndex("hrs_deposit_tx_unique").on(table.txHash),
+  uniqueIndex("hrs_deposit_open_amount_unique").on(table.amountMicro).where(sql`status = 'pending'`),
+  index("hrs_deposit_user_idx").on(table.userId, table.createdAt),
+]);
+
+export const hrsWithdrawals = pgTable("hrs_withdrawals", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  address: varchar("address").notNull(),
+  amountMicro: bigint("amount_micro", { mode: "number" }).notNull(),
+  status: text("status").default("pending").notNull(), // pending | sent | failed
+  txHash: varchar("tx_hash"),
+  error: text("error"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("hrs_withdraw_one_open").on(table.userId).where(sql`status = 'pending'`),
+  index("hrs_withdraw_user_idx").on(table.userId, table.createdAt),
+]);
+
+export const hrsSettings = pgTable("hrs_settings", {
+  key: varchar("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});

@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import Animated, { FadeIn, FadeOut, SlideInLeft, SlideOutLeft } from "react-native-reanimated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
@@ -29,7 +30,35 @@ interface ChatDrawerProps {
   onOpenConversation: (id: string) => void;
   onNavigate: (key: DrawerDestination["key"]) => void;
   onSignIn: () => void;
+  /** Open the live ride screen for the current ride. */
+  onOpenRide?: (rideId: string) => void;
 }
+
+export interface CurrentRide {
+  id: string;
+  status: string;
+  pickupAddress: string;
+  dropoffAddress: string;
+  stops: Array<{ address: string }>;
+  fare: string | null;
+  currency: string;
+  paymentMethod?: string | null;
+  driverName: string | null;
+  vehicle: string | null;
+}
+
+const CURRENT_RIDE_KEY = "/api/me/current-ride";
+const DISMISSED_RIDE_KEY = "travonyDismissedRide";
+const LIVE_STATUSES = ["pending", "accepted", "arriving", "in_progress", "started"];
+const RIDE_STATUS_LABEL: Record<string, string> = {
+  pending: "Finding your driver…",
+  accepted: "Driver on the way",
+  arriving: "Driver arriving",
+  in_progress: "On the road",
+  started: "On the road",
+  completed: "Trip completed",
+  cancelled: "Cancelled",
+};
 
 const DESTINATIONS: { key: DrawerDestination["key"]; icon: keyof typeof Ionicons.glyphMap; label: string }[] = [
   { key: "trips", icon: "time-outline", label: "My trips" },
@@ -50,6 +79,7 @@ export default function ChatDrawer({
   onOpenConversation,
   onNavigate,
   onSignIn,
+  onOpenRide,
 }: ChatDrawerProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -73,6 +103,29 @@ export default function ChatDrawer({
     staleTime: 0,
   });
   const conversations = data?.conversations ?? [];
+
+  // The rider's current trip: live while it is being arranged or under way,
+  // and still shown (with the fare) after the driver completes it.
+  const { data: currentData } = useQuery<{ ride: CurrentRide | null }>({
+    queryKey: [CURRENT_RIDE_KEY],
+    enabled: isAuthenticated && visible,
+    staleTime: 0,
+    refetchInterval: visible ? 8000 : false,
+  });
+  const [dismissedRide, setDismissedRide] = useState<string | null>(null);
+  useEffect(() => {
+    AsyncStorage.getItem(DISMISSED_RIDE_KEY)
+      .then((v) => setDismissedRide(v))
+      .catch(() => {});
+  }, [visible]);
+  const currentRide = currentData?.ride ?? null;
+  const rideIsLive = !!currentRide && LIVE_STATUSES.includes(currentRide.status);
+  const showRide = !!currentRide && (rideIsLive || currentRide.id !== dismissedRide);
+  const dismissRide = () => {
+    if (!currentRide) return;
+    setDismissedRide(currentRide.id);
+    AsyncStorage.setItem(DISMISSED_RIDE_KEY, currentRide.id).catch(() => {});
+  };
 
   const confirmDelete = (c: ConversationSummary) => {
     const doDelete = async () => {
@@ -149,6 +202,62 @@ export default function ChatDrawer({
                 <Ionicons name="add" size={20} color={theme.textOnPrimary} />
                 <ThemedText style={[styles.newChatText, { color: theme.textOnPrimary }]}>New chat</ThemedText>
               </Pressable>
+
+              {isAuthenticated && showRide && currentRide ? (
+                <Pressable
+                  onPress={() => {
+                    if (rideIsLive && onOpenRide) {
+                      onClose();
+                      onOpenRide(currentRide.id);
+                    }
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${rideIsLive ? "Current ride" : "Last ride"}: ${
+                    RIDE_STATUS_LABEL[currentRide.status] || currentRide.status
+                  }`}
+                  style={[styles.rideCard, { backgroundColor: theme.backgroundDefault, borderColor: theme.border }]}
+                >
+                  <ThemedText style={[styles.sectionHeader, { color: theme.textMuted, marginTop: 0 }]}>
+                    {rideIsLive ? "Current ride" : "Last ride"}
+                  </ThemedText>
+                  <ThemedText
+                    style={[
+                      styles.rideStatus,
+                      currentRide.status === "completed" ? { color: theme.primary } : null,
+                    ]}
+                  >
+                    {RIDE_STATUS_LABEL[currentRide.status] || currentRide.status}
+                  </ThemedText>
+                  <ThemedText style={[styles.rideLine, { color: theme.textMuted }]} numberOfLines={2}>
+                    To {currentRide.dropoffAddress}
+                    {currentRide.stops?.length
+                      ? ` · ${currentRide.stops.length} ${currentRide.stops.length === 1 ? "stop" : "stops"}`
+                      : ""}
+                  </ThemedText>
+                  {currentRide.driverName ? (
+                    <ThemedText style={[styles.rideLine, { color: theme.textMuted }]} numberOfLines={1}>
+                      Driver: {currentRide.driverName}
+                      {currentRide.vehicle ? ` · ${currentRide.vehicle}` : ""}
+                    </ThemedText>
+                  ) : null}
+                  {currentRide.fare && (currentRide.status === "completed" || rideIsLive) ? (
+                    <ThemedText style={styles.rideFare}>
+                      {currentRide.status === "completed" ? "" : "Est. "}
+                      {currentRide.currency} {Number(currentRide.fare).toFixed(2)}
+                    </ThemedText>
+                  ) : null}
+                  {!rideIsLive ? (
+                    <Pressable
+                      onPress={dismissRide}
+                      accessibilityRole="button"
+                      accessibilityLabel="Dismiss"
+                      style={[styles.rideDismiss, { borderColor: theme.border }]}
+                    >
+                      <ThemedText style={styles.rideDismissText}>Dismiss</ThemedText>
+                    </Pressable>
+                  ) : null}
+                </Pressable>
+              ) : null}
 
               <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
                 {isAuthenticated ? (
@@ -287,6 +396,19 @@ const styles = StyleSheet.create({
   },
   newChatText: { ...Typography.labelBold },
   scroll: { flex: 1 },
+  rideCard: { borderWidth: 1, borderRadius: BorderRadius.lg, padding: Spacing.md, marginBottom: Spacing.sm },
+  rideStatus: { ...Typography.bodyLargeBold, marginTop: 2 },
+  rideLine: { ...Typography.small, marginTop: 2 },
+  rideFare: { ...Typography.h3Heavy, marginTop: Spacing.xs },
+  rideDismiss: {
+    marginTop: Spacing.sm,
+    minHeight: 38,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rideDismissText: { ...Typography.labelBold },
   sectionHeader: {
     ...Typography.small,
     textTransform: "uppercase",

@@ -25,10 +25,12 @@ export interface VoiceIO {
   stop(): Promise<VoiceRecording | null>;
   play(base64: string, mime: string, onDone: () => void): Promise<void>;
   stopPlayback(): void;
+  /** Current input level in dBFS while recording (about -160 quiet … 0 loud), or null when unknown. */
+  level(): number | null;
 }
 
 export function useVoiceIO(): VoiceIO {
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const playerRef = useRef<AudioPlayer | null>(null);
   const ioRef = useRef<VoiceIO | null>(null);
   const recorderRef = useRef(recorder);
@@ -116,6 +118,15 @@ export function useVoiceIO(): VoiceIO {
 
       stopPlayback() {
         cleanupPlayer();
+      },
+
+      level() {
+        try {
+          const m = recorderRef.current.getStatus()?.metering;
+          return typeof m === "number" ? m : null;
+        } catch {
+          return null;
+        }
       },
     };
   }

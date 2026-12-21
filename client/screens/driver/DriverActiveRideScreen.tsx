@@ -40,6 +40,8 @@ interface Ride {
   status: string;
   pickupAddress: string;
   dropoffAddress: string;
+  /** JSON text: extra stops between pickup and drop-off, in order. */
+  stops?: string | null;
   pickupLat: string | number;
   pickupLng: string | number;
   dropoffLat: string | number;
@@ -393,6 +395,26 @@ export default function DriverActiveRideScreen() {
     (rideStatus === "accepted" || rideStatus === "arriving") &&
     riderLiveDriftMeters > 100;
 
+  // Extra stops the rider added (ordered). Navigation starts at the first one;
+  // each row in the stops list opens navigation to that stop.
+  const rideStops: Array<{ address: string; lat: number; lng: number }> = (() => {
+    try {
+      const raw = ride?.stops ? JSON.parse(ride.stops) : [];
+      return Array.isArray(raw) ? raw.filter((x: any) => Number.isFinite(Number(x?.lat)) && Number.isFinite(Number(x?.lng))) : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  const navigateTo = (lat: number | string, lng: number | string) => {
+    const url = Platform.select({
+      ios: `maps:?daddr=${lat},${lng}`,
+      android: `google.navigation:q=${lat},${lng}`,
+      default: `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
+    });
+    Linking.openURL(url);
+  };
+
   const handleNavigate = () => {
     if (!ride) return;
     const isEnRoute = rideStatus === "started" || rideStatus === "in_progress";
@@ -400,7 +422,9 @@ export default function DriverActiveRideScreen() {
     // by their phone) over the address they typed when booking — it removes
     // the need to call or text them to ask exactly where they are.
     const destination = isEnRoute
-      ? { lat: ride.dropoffLat, lng: ride.dropoffLng }
+      ? rideStops[0]
+        ? { lat: rideStops[0].lat, lng: rideStops[0].lng }
+        : { lat: ride.dropoffLat, lng: ride.dropoffLng }
       : riderLivePoint || { lat: ride.pickupLat, lng: ride.pickupLng };
     const url = Platform.select({
       ios: `maps:?daddr=${destination.lat},${destination.lng}`,
@@ -616,6 +640,29 @@ export default function DriverActiveRideScreen() {
                 </View>
               );
             })}
+          </View>
+        ) : null}
+
+        {ride && rideStops.length > 0 ? (
+          <View style={[styles.otpBanner, { backgroundColor: Colors.travonyGreen + "12", flexDirection: "column", alignItems: "stretch" }]}>
+            <ThemedText style={{ fontWeight: "700", marginBottom: 6 }}>
+              {rideStops.length === 1 ? "1 stop before the drop-off" : `${rideStops.length} stops before the drop-off`}
+            </ThemedText>
+            {rideStops.map((st, i) => (
+              <Pressable
+                key={`${st.lat},${st.lng},${i}`}
+                onPress={() => navigateTo(st.lat, st.lng)}
+                accessibilityRole="button"
+                accessibilityLabel={`Navigate to stop ${i + 1}`}
+                style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36 }}
+              >
+                <Ionicons name="navigate-outline" size={16} color={Colors.travonyGreen} />
+                <ThemedText style={{ flex: 1 }} numberOfLines={1}>
+                  {i + 1}. {st.address}
+                </ThemedText>
+              </Pressable>
+            ))}
+            <ThemedText style={{ marginTop: 4, color: theme.textMuted }}>Then: {ride.dropoffAddress}</ThemedText>
           </View>
         ) : null}
 
