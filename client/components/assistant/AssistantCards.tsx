@@ -8,6 +8,8 @@ import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
 import { useLiteMode, litePollMs } from "@/hooks/useLiteMode";
 import { apiRequest } from "@/lib/query-client";
+import { formatMoney } from "@/lib/formatMoney";
+import { CW1Button, CW1ActionStack, CW1DisclosureLink, CW1Pill } from "@/components/cw1/CW1";
 import { FEATURES } from "@/constants/features";
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
 
@@ -90,36 +92,17 @@ function CardShell({ children }: { children: React.ReactNode }) {
 
 function RowButton({
   label,
-  icon,
   onPress,
   tone = "default",
 }: {
   label: string;
-  icon?: string;
   onPress: () => void;
   tone?: "default" | "primary";
 }) {
-  const { theme } = useTheme();
-  const primary = tone === "primary";
   return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.rowButton,
-        {
-          backgroundColor: primary ? theme.primary : theme.backgroundDefault,
-          borderColor: primary ? theme.primary : theme.border,
-          opacity: pressed ? 0.8 : 1,
-        },
-      ]}
-    >
-      {icon ? (
-        <Ionicons name={icon as any} size={16} color={primary ? theme.textOnPrimary : theme.primary} />
-      ) : null}
-      <ThemedText style={[styles.rowButtonText, { color: primary ? theme.textOnPrimary : theme.text }]}>
-        {label}
-      </ThemedText>
-    </Pressable>
+    <View style={styles.rowButtonWrap}>
+      <CW1Button label={label} onPress={onPress} variant={tone === "primary" ? "primary" : "secondary"} />
+    </View>
   );
 }
 
@@ -179,7 +162,7 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
         </View>
         <View style={{ flex: 1 }}>
           <ThemedText style={styles.bookingFare}>
-            {card.currency} {card.fare.toFixed(2)}
+            {formatMoney(card.fare, card.currency)}
           </ThemedText>
           <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>
             {card.distanceKm} km · ~{card.durationMin} min
@@ -262,40 +245,29 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
           No problem — just ask when you're ready.
         </ThemedText>
       ) : (
-        <View style={styles.actionRow}>
-          <Pressable onPress={() => setExpanded(!expanded)} style={styles.detailsToggle}>
-            <ThemedText style={[styles.detailsToggleText, { color: theme.primary }]}>
-              {expanded ? "Hide details" : "Details"}
-            </ThemedText>
-            <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={theme.primary} />
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              setDeclined(true);
-              handlers.onEvent("book_ride", false, card.dropoff);
-            }}
-            style={[styles.secondaryButton, { borderColor: theme.border }]}
-          >
-            <ThemedText style={[styles.secondaryButtonText, { color: theme.textSecondary }]}>Not now</ThemedText>
-          </Pressable>
-          <Pressable
-            onPress={confirmBooking}
-            disabled={bookMutation.isPending}
-            style={({ pressed }) => [
-              styles.confirmButton,
-              {
-                backgroundColor: theme.primary,
-                opacity: bookMutation.isPending ? 0.8 : 1,
-                transform: [{ scale: pressed ? 0.96 : 1 }],
-              },
-            ]}
-          >
-            {bookMutation.isPending ? (
-              <ActivityIndicator size="small" color={theme.textOnPrimary} />
-            ) : (
-              <ThemedText style={styles.confirmButtonText}>Confirm Ride</ThemedText>
-            )}
-          </Pressable>
+        <View style={styles.actionStack}>
+          <CW1DisclosureLink
+            label={expanded ? "Hide details" : "See details"}
+            expanded={expanded}
+            onPress={() => setExpanded(!expanded)}
+          />
+          <CW1ActionStack>
+            <CW1Button
+              label="Confirm Ride"
+              loading={bookMutation.isPending}
+              loadingLabel="Securing your ride..."
+              onPress={confirmBooking}
+            />
+            <CW1Button
+              label="Not now"
+              variant="secondary"
+              disabled={bookMutation.isPending}
+              onPress={() => {
+                setDeclined(true);
+                handlers.onEvent("book_ride", false, card.dropoff);
+              }}
+            />
+          </CW1ActionStack>
         </View>
       )}
       {bookMutation.isError ? (
@@ -392,7 +364,6 @@ function PlacesCard({
       {card.mapOption ? (
         <RowButton
           label="Pick on map"
-          icon="map-outline"
           onPress={() => navigation.navigate("MapHome", {})}
         />
       ) : null}
@@ -450,7 +421,7 @@ function ActionCard({ card }: { card: Extract<AssistantCardData, { type: "action
   };
   return (
     <CardShell>
-      <RowButton label={card.label} icon={ACTION_ICONS[card.action] || "map-outline"} onPress={go} tone="primary" />
+      <RowButton label={card.label} onPress={go} tone="primary" />
     </CardShell>
   );
 }
@@ -466,7 +437,7 @@ function LiveStreamsCard({ card }: { card: Extract<AssistantCardData, { type: "l
     return (
       <CardShell>
         <ThemedText style={[styles.emptyLine, { color: theme.textMuted }]}>Nobody is live right now.</ThemedText>
-        <RowButton label="Go live" icon="videocam-outline" onPress={() => navigation.navigate("GoLive", {})} />
+        <RowButton label="Go live" onPress={() => navigation.navigate("GoLive", {})} />
       </CardShell>
     );
   }
@@ -523,7 +494,7 @@ function WalletCard({ card }: { card: Extract<AssistantCardData, { type: "wallet
         </View>
         <View style={{ flex: 1 }}>
           <ThemedText style={styles.bookingFare}>
-            {card.currency} {parseFloat(card.balance).toFixed(2)}
+            {formatMoney(parseFloat(card.balance), card.currency)}
           </ThemedText>
           <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>Wallet balance</ThemedText>
         </View>
@@ -535,7 +506,7 @@ function WalletCard({ card }: { card: Extract<AssistantCardData, { type: "wallet
             {t.description || t.type}
           </ThemedText>
           <ThemedText style={styles.txAmount}>
-            {t.currency} {parseFloat(t.amount).toFixed(2)}
+            {formatMoney(parseFloat(t.amount), t.currency)}
           </ThemedText>
         </View>
       ))}
@@ -633,7 +604,7 @@ function CoffeeCard({ card }: { card: Extract<AssistantCardData, { type: "coffee
           </ThemedText>
         </Pressable>
       ))}
-      <RowButton label="Open coffee menu" icon="cafe-outline" onPress={() => navigation.navigate("Coffee")} tone="primary" />
+      <RowButton label="Open coffee menu" onPress={() => navigation.navigate("Coffee")} tone="primary" />
     </CardShell>
   );
 }
@@ -659,7 +630,6 @@ function PrayerCard({ card }: { card: Extract<AssistantCardData, { type: "prayer
       ))}
       <RowButton
         label={card.subscriptions.length > 0 ? "Manage prayer rides" : "Set up prayer rides"}
-        icon="moon-outline"
         onPress={() => navigation.navigate("PrayerRides")}
         tone="primary"
       />
@@ -692,7 +662,6 @@ function ArrivalCard({ card }: { card: Extract<AssistantCardData, { type: "arriv
       ))}
       <RowButton
         label={card.arrivals.length > 0 ? "Manage arrivals" : "Schedule an arrival"}
-        icon="alarm-outline"
         onPress={() => navigation.navigate("ScheduledArrivals")}
         tone="primary"
       />
@@ -726,7 +695,7 @@ function RewardsCard({ card }: { card: Extract<AssistantCardData, { type: "rewar
           </ThemedText>
         </View>
       ) : null}
-      <RowButton label="Open Rewards" icon="star-outline" onPress={() => navigation.getParent()?.navigate("ProfileTab", { screen: "Rewards", initial: false })} tone="primary" />
+      <RowButton label="Open Rewards" onPress={() => navigation.getParent()?.navigate("ProfileTab", { screen: "Rewards", initial: false })} tone="primary" />
     </CardShell>
   );
 }
@@ -763,7 +732,7 @@ function MissionsCard({ card }: { card: Extract<AssistantCardData, { type: "miss
           </ThemedText>
         </View>
       ))}
-      <RowButton label="Rewards hub" icon="star-outline" onPress={() => navigation.getParent()?.navigate("ProfileTab", { screen: "Rewards", initial: false })} tone="primary" />
+      <RowButton label="Rewards hub" onPress={() => navigation.getParent()?.navigate("ProfileTab", { screen: "Rewards", initial: false })} tone="primary" />
     </CardShell>
   );
 }
@@ -838,7 +807,7 @@ function LadderCard({ card }: { card: Extract<AssistantCardData, { type: "ladder
       {card.agentMessage ? (
         <ThemedText style={[styles.emptyLine, { color: theme.textSecondary }]}>{card.agentMessage}</ThemedText>
       ) : null}
-      <RowButton label="Vehicle Wallet" icon="car-sport-outline" onPress={() => navigation.navigate("VehicleWallet")} tone="primary" />
+      <RowButton label="Vehicle Wallet" onPress={() => navigation.navigate("VehicleWallet")} tone="primary" />
     </CardShell>
   );
 }
@@ -870,7 +839,7 @@ function PendingRidesCard({ card }: { card: Extract<AssistantCardData, { type: "
           </View>
         ))
       )}
-      <RowButton label="Go online to accept" icon="navigate-outline" onPress={() => navigation.getParent()?.navigate("DriverHome")} tone="primary" />
+      <RowButton label="Go online to accept" onPress={() => navigation.getParent()?.navigate("DriverHome")} tone="primary" />
     </CardShell>
   );
 }
@@ -904,7 +873,7 @@ function CoffeeOrdersCard({ card }: { card: Extract<AssistantCardData, { type: "
           </View>
         ))
       )}
-      <RowButton label="Open Coffee Orders" icon="cafe-outline" onPress={() => navigation.navigate("CoffeeOrders")} tone="primary" />
+      <RowButton label="Open Coffee Orders" onPress={() => navigation.navigate("CoffeeOrders")} tone="primary" />
     </CardShell>
   );
 }
@@ -952,7 +921,7 @@ function TrendingCard({ card }: { card: Extract<AssistantCardData, { type: "tren
       {!hasRoutes && !hasTerms ? (
         <ThemedText style={[styles.emptyLine, { color: theme.textMuted }]}>No trending data yet — check back after more rides.</ThemedText>
       ) : null}
-      <RowButton label="Explore trending" icon="search-outline" onPress={() => navigation.navigate("Discover")} />
+      <RowButton label="Explore trending" onPress={() => navigation.navigate("Discover")} />
     </CardShell>
   );
 }
@@ -969,6 +938,7 @@ function ArrivalPlanCard({ card }: { card: Extract<AssistantCardData, { type: "a
   const [reqBody, setReqBody] = useState<Record<string, any>>(card.requestBody || {});
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [requoting, setRequoting] = useState(false);
   const [replanning, setReplanning] = useState(false);
   const [lockedPlan, setLockedPlan] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -998,6 +968,7 @@ function ArrivalPlanCard({ card }: { card: Extract<AssistantCardData, { type: "a
   const lockPickup = async () => {
     if (busy || !plan) return;
     setBusy(true);
+    setRequoting(false);
     setErr(null);
     try {
       const res: any = await apiRequest("/api/moment/arrival-book", {
@@ -1009,6 +980,7 @@ function ArrivalPlanCard({ card }: { card: Extract<AssistantCardData, { type: "a
       setLockedPlan(res?.plan || plan);
     } catch (e: any) {
       if (e?.statusCode === 409) {
+        setRequoting(true);
         try {
           const fresh = await apiRequest("/api/moment/arrival-plan", {
             method: "POST",
@@ -1037,8 +1009,8 @@ function ArrivalPlanCard({ card }: { card: Extract<AssistantCardData, { type: "a
           <View style={{ flex: 1 }}>
             <ThemedText style={styles.cardTitle}>Locked</ThemedText>
             <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>
-              Pickup at {fmtClock(lockedPlan.recommended_pickup)} for {lockedPlan.locked_fare.currency}{" "}
-              {Number(lockedPlan.locked_fare.amount).toFixed(2)}. A driver will be sent ahead of time.
+              Pickup at {fmtClock(lockedPlan.recommended_pickup)} for{" "}
+              {formatMoney(lockedPlan.locked_fare.amount, lockedPlan.locked_fare.currency)}. A driver will be sent ahead of time.
             </ThemedText>
           </View>
         </View>
@@ -1060,7 +1032,7 @@ function ArrivalPlanCard({ card }: { card: Extract<AssistantCardData, { type: "a
         </View>
         <View style={{ flex: 1 }}>
           <ThemedText style={styles.bookingFare}>
-            {fare?.currency || "USD"} {Number(fare?.amount || 0).toFixed(2)}
+            {formatMoney(fare?.amount || 0, fare?.currency || "USD")}
           </ThemedText>
           <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>
             Pickup at {fmtClock(plan.recommended_pickup)} · {dest}
@@ -1087,31 +1059,18 @@ function ArrivalPlanCard({ card }: { card: Extract<AssistantCardData, { type: "a
 
       {card.isFlight ? (
         <View style={[styles.paymentRow, { marginTop: Spacing.sm }]}>
-          <Pressable
+          <CW1Pill
+            title={isIntl ? "International" : "Domestic"}
             disabled={replanning}
             onPress={() => replan({ flight_type: isIntl ? "domestic" : "international", baggage: hasBags })}
-            style={[styles.paymentChip, { backgroundColor: theme.backgroundDefault, borderColor: theme.border, opacity: replanning ? 0.6 : 1 }]}
-          >
-            <ThemedText style={[styles.paymentChipText, { color: theme.text }]}>
-              {isIntl ? "International · switch" : "Domestic · switch"}
-            </ThemedText>
-          </Pressable>
-          <Pressable
+            style={{ flex: 1 }}
+          />
+          <CW1Pill
+            title={hasBags ? "Checked bags ✓" : "Checked bags"}
             disabled={replanning}
             onPress={() => replan({ flight_type: isIntl ? "international" : "domestic", baggage: !hasBags })}
-            style={[
-              styles.paymentChip,
-              {
-                backgroundColor: hasBags ? theme.primary : theme.backgroundDefault,
-                borderColor: hasBags ? theme.primary : theme.border,
-                opacity: replanning ? 0.6 : 1,
-              },
-            ]}
-          >
-            <ThemedText style={[styles.paymentChipText, { color: hasBags ? theme.textOnPrimary : theme.text }]}>
-              {hasBags ? "Checked bags ✓" : "+ Checked bags"}
-            </ThemedText>
-          </Pressable>
+            style={{ flex: 1 }}
+          />
         </View>
       ) : null}
 
@@ -1133,27 +1092,22 @@ function ArrivalPlanCard({ card }: { card: Extract<AssistantCardData, { type: "a
         <ThemedText style={[styles.bookingMeta, { color: "#E5484D", marginTop: Spacing.xs }]}>{err}</ThemedText>
       ) : null}
 
-      <View style={styles.actionRow}>
-        <Pressable onPress={() => setExpanded((v) => !v)} style={styles.detailsToggle}>
-          <ThemedText style={[styles.detailsToggleText, { color: theme.primary }]}>
-            {expanded ? "Hide timing" : "Timing"}
-          </ThemedText>
-          <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={theme.primary} />
-        </Pressable>
-        <Pressable
-          onPress={lockPickup}
-          disabled={busy || replanning}
-          style={({ pressed }) => [
-            styles.confirmButton,
-            { backgroundColor: theme.primary, opacity: busy || replanning ? 0.7 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] },
-          ]}
-        >
-          {busy ? (
-            <ActivityIndicator size="small" color={theme.textOnPrimary} />
-          ) : (
-            <ThemedText style={styles.confirmButtonText}>Lock This Pickup & Price</ThemedText>
-          )}
-        </Pressable>
+      <View style={styles.actionStack}>
+        <CW1DisclosureLink
+          label={expanded ? "Hide timing breakdown" : "See timing breakdown"}
+          expanded={expanded}
+          onPress={() => setExpanded((v) => !v)}
+        />
+        <CW1ActionStack>
+          <CW1Button
+            label="Lock This Pickup & Price"
+            loading={busy}
+            loadingLabel={requoting ? "Updating fare..." : "Securing your ride..."}
+            disabled={replanning}
+            disabledReason="Updating fare..."
+            onPress={lockPickup}
+          />
+        </CW1ActionStack>
       </View>
     </CardShell>
   );
@@ -1278,12 +1232,20 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
+    minHeight: 48,
+    justifyContent: "center",
     borderRadius: BorderRadius.full,
     borderWidth: 1,
   },
   paymentChipText: {
     ...Typography.smallBold,
+  },
+  rowButtonWrap: {
+    marginTop: Spacing.sm,
+  },
+  actionStack: {
+    alignSelf: "stretch",
+    marginTop: Spacing.xs,
   },
   actionRow: {
     flexDirection: "row",

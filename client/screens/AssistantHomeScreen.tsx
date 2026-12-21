@@ -25,6 +25,7 @@ import { useNavigation, useRoute, useFocusEffect, RouteProp } from "@react-navig
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CW1Pill } from "@/components/cw1/CW1";
 import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
@@ -670,10 +671,10 @@ export default function AssistantHomeScreen() {
     title: string;
     subtitle: string;
   }> = [
-    { act: "airport", icon: "airplane-outline", title: "Airport run", subtitle: "I have a flight — when should I leave?" },
-    { act: "prayer", icon: "moon-outline", title: "Prayer ride", subtitle: "Take me to the nearest mosque before Adhan" },
-    { act: "arrive", icon: "time-outline", title: "Arrive on time", subtitle: "I need to be at a place by a time" },
-    { act: "live", icon: "radio-outline", title: "See who's live", subtitle: "Real drivers on the road right now" },
+    { act: "airport", icon: "airplane-outline", title: "Airport run", subtitle: "I have a flight" },
+    { act: "prayer", icon: "moon-outline", title: "Prayer ride", subtitle: "Nearest mosque" },
+    { act: "arrive", icon: "time-outline", title: "Arrive on time", subtitle: "Be there by a set time" },
+    { act: "live", icon: "radio-outline", title: "See who's live", subtitle: "Real drivers, right now" },
   ];
 
   const firstName = user?.name?.trim().split(/\s+/)[0];
@@ -795,33 +796,15 @@ export default function AssistantHomeScreen() {
                 style={styles.starterGrid}
               >
                 {momentPills.map((pill) => (
-                  <Pressable
+                  <CW1Pill
                     key={pill.act}
-                    onPress={() => handleMomentPill(pill.act)}
+                    title={pill.title}
+                    subtitle={pill.subtitle}
+                    icon={pill.icon}
                     disabled={thinking}
-                    accessibilityRole="button"
-                    accessibilityLabel={pill.title}
-                    style={({ pressed }) => [
-                      styles.starterCard,
-                      {
-                        backgroundColor: theme.backgroundDefault,
-                        opacity: thinking ? 0.7 : 1,
-                        transform: [{ scale: pressed ? 0.96 : 1 }],
-                      },
-                    ]}
-                  >
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Ionicons name={pill.icon as any} size={16} color={theme.primary} />
-                        <ThemedText style={styles.starterCardText} numberOfLines={1}>
-                          {pill.title}
-                        </ThemedText>
-                      </View>
-                      <ThemedText style={{ ...Typography.small, color: theme.textMuted }} numberOfLines={3}>
-                        {pill.subtitle}
-                      </ThemedText>
-                    </View>
-                  </Pressable>
+                    onPress={() => handleMomentPill(pill.act)}
+                    style={styles.starterCard}
+                  />
                 ))}
               </Animated.View>
             </View>
@@ -854,23 +837,7 @@ export default function AssistantHomeScreen() {
                   {m.id === lastAssistantId && !thinking && m.followUps && m.followUps.length > 0 ? (
                     <Animated.View entering={FadeInDown.duration(260).delay(120)} style={styles.followUps}>
                       {m.followUps.map((f) => (
-                        <Pressable
-                          key={f.id}
-                          onPress={() => sendToAssistant(f.message)}
-                          accessibilityRole="button"
-                          accessibilityLabel={f.label}
-                          style={({ pressed }) => [
-                            styles.chip,
-                            {
-                              backgroundColor: theme.backgroundDefault,
-                              borderColor: theme.border,
-                              transform: [{ scale: pressed ? 0.95 : 1 }],
-                            },
-                          ]}
-                        >
-                          <Ionicons name={f.icon as any} size={14} color={theme.primary} />
-                          <ThemedText style={styles.chipText}>{f.label}</ThemedText>
-                        </Pressable>
+                        <CW1Pill key={f.id} title={f.label} onPress={() => sendToAssistant(f.message)} />
                       ))}
                     </Animated.View>
                   ) : null}
@@ -1025,9 +992,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1087,7 +1054,7 @@ const styles = StyleSheet.create({
   },
   scrollContentEmpty: {
     flexGrow: 1,
-    justifyContent: "center",
+    justifyContent: "flex-end",
   },
   emptyState: {
     alignItems: "center",
@@ -1125,18 +1092,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: Spacing.sm,
     marginTop: Spacing.xl,
-    paddingHorizontal: Spacing.sm,
   },
   starterCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.sm,
-    borderRadius: BorderRadius.lg,
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.lg,
-    width: "47%",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(128,128,128,0.25)",
+    width: "48%",
+    flexGrow: 1,
   },
   starterCardText: {
     ...Typography.labelBold,
@@ -1255,11 +1214,11 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   sendButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
-    marginLeft: Spacing.sm,
+    marginStart: Spacing.sm,
   },
 });

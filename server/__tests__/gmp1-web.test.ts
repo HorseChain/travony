@@ -336,3 +336,41 @@ test("chat page: auto-location boot, conversational dynamic arrival_plan card (n
   assert.ok(!html.includes("function momentForm("), "does not dump a multi-field form into the chat");
   assert.ok(html.includes("@media (max-width: 520px)"), "stacks composer buttons on narrow phones so placeholder is not clipped");
 });
+
+// ---------------------------------------------------------------------------
+// CW-1 design system on the web chat
+// ---------------------------------------------------------------------------
+test("CW-1: 48px targets, one 52px primary, 14px radius, stacked actions", () => {
+  const style = (html.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || "";
+  assert.match(style, /\.btn\.p \{[^}]*min-height:52px/);
+  assert.match(style, /\.btn \{[^}]*min-height:48px[^}]*border-radius:14px/);
+  assert.match(style, /\.actions \{[^}]*flex-direction:column;[^}]*gap:12px/);
+  assert.match(style, /\.send \{ width:48px; height:48px/);
+  assert.match(style, /\.icon \{ width:48px; height:48px/);
+  assert.match(style, /\.pill \{[^}]*border-radius:16px[^}]*min-height:72px/);
+  assert.match(style, /--cw-fill:#111111/);
+  assert.match(style, /--cw-fill:#ffffff/);
+});
+
+test("CW-1: six button states", () => {
+  const style = (html.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || "";
+  assert.match(style, /@media \(hover:hover\) and \(pointer:fine\)/, "hover only on pointer devices");
+  assert.ok(style.includes("scale(.985)"), "pressed");
+  assert.ok(style.includes(":focus-visible"), "focus ring");
+  assert.match(style, /\.btn\.loading/);
+  assert.match(style, /\.btn:disabled \{ opacity:\.38/);
+  assert.ok(html.includes("Securing your ride...") && html.includes("Updating fare..."));
+  assert.ok(html.includes('setAttribute("aria-busy", "true")'));
+});
+
+test("CW-1: logical properties only, so right-to-left pages mirror", () => {
+  const style = (html.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || "";
+  const physical = style.match(/(?:^|[;{\s])(?:margin|padding|border)-(?:left|right)\s*:|text-align:\s*(?:left|right)|(?:^|[;{\s])(?:left|right)\s*:/gm);
+  assert.deepEqual(physical, null, `physical side properties found: ${physical}`);
+  assert.ok(html.includes('document.documentElement.dir = "rtl"'));
+});
+
+test("CW-1: money uses Intl.NumberFormat", () => {
+  assert.ok(html.includes("Intl.NumberFormat"));
+  assert.ok(!html.includes('(c || "") + " " + Number(n).toFixed(2)'));
+});
