@@ -644,19 +644,21 @@ export default function AssistantHomeScreen() {
   }, [requireAuth, voice]);
 
   const handleMomentPill = (act: "airport" | "prayer" | "arrive" | "live") => {
-    if (act === "airport") {
-      navigation.navigate("NameTheMoment", { initialKind: "airport" });
-      return;
-    }
-    if (act === "arrive") {
-      navigation.navigate("NameTheMoment", { initialKind: "arrive" });
-      return;
-    }
     if (act === "live") {
       goToDestination("live");
       return;
     }
     if (!requireAuth()) return;
+    if (act === "airport") {
+      logEvent("schedule_arrival", true);
+      sendToAssistant("I have a flight — when should I leave?");
+      return;
+    }
+    if (act === "arrive") {
+      logEvent("schedule_arrival", true);
+      sendToAssistant("I need to arrive at a place on time");
+      return;
+    }
     logEvent("prayer_ride", true);
     sendToAssistant("Take me to the nearest mosque before Adhan");
   };

@@ -55,6 +55,7 @@ export type AssistantCardData =
   | { type: "coffee"; items: Array<{ id: string; name: string; basePrice: number; currency: string; description: string; category: string }>; orderId?: string; status?: string }
   | { type: "prayer"; subscriptions: Array<{ id: string; mosqueName: string; prayers: string; status: string }> }
   | { type: "arrival"; arrivals: Array<{ id: string; label: string; destAddress: string; mode: string; arriveTimeLocal: string | null; arriveAtUtc: string | null; status: string }> }
+  | { type: "arrival_plan"; plan: any; requestBody: Record<string, any>; isFlight: boolean }
   | { type: "rewards"; coins: number; diamonds: number; streakDay: number; checkedInToday: boolean; nextCheckInCoins: number; cashableAed: string }
   | { type: "missions"; missions: Array<{ key: string; name: string; coins: number; completed: boolean }> }
   | { type: "earnings"; days: number; totalAed: string; rideCount: number; rides: Array<{ to: string; earnings: string; date: string }> }
@@ -957,6 +958,208 @@ function TrendingCard({ card }: { card: Extract<AssistantCardData, { type: "tren
 }
 
 // ---------------------------------------------------------------------------
+// Dynamic Arrival Plan card — rendered right inside chat from voice or text.
+// Zero form fields: shows pickup time, fixed price, optional one-tap flight
+// chips, expandable timing breakdown, and one-tap "Lock This Pickup & Price".
+// ---------------------------------------------------------------------------
+function ArrivalPlanCard({ card }: { card: Extract<AssistantCardData, { type: "arrival_plan" }> }) {
+  const { theme } = useTheme();
+  const queryClient = useQueryClient();
+  const [plan, setPlan] = useState<any>(card.plan);
+  const [reqBody, setReqBody] = useState<Record<string, any>>(card.requestBody || {});
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [replanning, setReplanning] = useState(false);
+  const [lockedPlan, setLockedPlan] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const fmtClock = (iso: string) =>
+    new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  const replan = async (nextProfile: Record<string, any>) => {
+    setReplanning(true);
+    setErr(null);
+    try {
+      const nextBody = { ...reqBody, profile: nextProfile };
+      const fresh = await apiRequest("/api/moment/arrival-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextBody),
+      });
+      setReqBody(nextBody);
+      setPlan(fresh);
+    } catch (e: any) {
+      setErr(e?.message || "Could not update the plan.");
+    } finally {
+      setReplanning(false);
+    }
+  };
+
+  const lockPickup = async () => {
+    if (busy || !plan) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res: any = await apiRequest("/api/moment/arrival-book", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...reqBody, quotedFare: plan.locked_fare.amount }),
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/scheduled-arrivals"] });
+      setLockedPlan(res?.plan || plan);
+    } catch (e: any) {
+      if (e?.statusCode === 409) {
+        try {
+          const fresh = await apiRequest("/api/moment/arrival-plan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(reqBody),
+          });
+          setPlan(fresh);
+        } catch {
+          setErr("The price moved — tap again to lock.");
+        }
+      } else {
+        setErr(e?.message || "Could not lock this pickup.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (lockedPlan) {
+    return (
+      <CardShell>
+        <View style={styles.bookingHeader}>
+          <View style={[styles.iconBubble, { backgroundColor: theme.primary + "22" }]}>
+            <Ionicons name="checkmark-circle" size={18} color={theme.primary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <ThemedText style={styles.cardTitle}>Locked</ThemedText>
+            <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>
+              Pickup at {fmtClock(lockedPlan.recommended_pickup)} for {lockedPlan.locked_fare.currency}{" "}
+              {Number(lockedPlan.locked_fare.amount).toFixed(2)}. A driver will be sent ahead of time.
+            </ThemedText>
+          </View>
+        </View>
+      </CardShell>
+    );
+  }
+
+  const fare = plan?.locked_fare;
+  const parts = plan?.parts;
+  const dest = plan?.destination?.name || "your destination";
+  const isIntl = reqBody?.profile?.flight_type !== "domestic";
+  const hasBags = !!reqBody?.profile?.baggage;
+
+  return (
+    <CardShell>
+      <View style={styles.bookingHeader}>
+        <View style={[styles.iconBubble, { backgroundColor: theme.primary + "22" }]}>
+          <Ionicons name={card.isFlight ? "airplane-outline" : "time-outline"} size={18} color={theme.primary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <ThemedText style={styles.bookingFare}>
+            {fare?.currency || "USD"} {Number(fare?.amount || 0).toFixed(2)}
+          </ThemedText>
+          <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>
+            Pickup at {fmtClock(plan.recommended_pickup)} · {dest}
+          </ThemedText>
+        </View>
+      </View>
+
+      <ThemedText style={[styles.emptyLine, { color: theme.textSecondary }]}>
+        {card.isFlight
+          ? `Flight leaves at ${fmtClock(plan.effective_deadline_iso8601)}. We'll pick you up at ${fmtClock(plan.recommended_pickup)} so you reach ${dest} without rushing.`
+          : `Arrive at ${dest} by ${fmtClock(plan.effective_deadline_iso8601)}. Pickup at ${fmtClock(plan.recommended_pickup)}.`}
+      </ThemedText>
+
+      {plan?.is_configured_region === false ? (
+        <ThemedText style={[styles.bookingMeta, { color: theme.textMuted, marginTop: 4 }]}>
+          International estimate in USD. Local rates are not set for this country yet.
+        </ThemedText>
+      ) : null}
+      {plan?.availability?.status === "no_local_drivers_yet" ? (
+        <ThemedText style={[styles.bookingMeta, { color: theme.textMuted, marginTop: 4 }]}>
+          {plan.availability.note}
+        </ThemedText>
+      ) : null}
+
+      {card.isFlight ? (
+        <View style={[styles.paymentRow, { marginTop: Spacing.sm }]}>
+          <Pressable
+            disabled={replanning}
+            onPress={() => replan({ flight_type: isIntl ? "domestic" : "international", baggage: hasBags })}
+            style={[styles.paymentChip, { backgroundColor: theme.backgroundDefault, borderColor: theme.border, opacity: replanning ? 0.6 : 1 }]}
+          >
+            <ThemedText style={[styles.paymentChipText, { color: theme.text }]}>
+              {isIntl ? "International · switch" : "Domestic · switch"}
+            </ThemedText>
+          </Pressable>
+          <Pressable
+            disabled={replanning}
+            onPress={() => replan({ flight_type: isIntl ? "international" : "domestic", baggage: !hasBags })}
+            style={[
+              styles.paymentChip,
+              {
+                backgroundColor: hasBags ? theme.primary : theme.backgroundDefault,
+                borderColor: hasBags ? theme.primary : theme.border,
+                opacity: replanning ? 0.6 : 1,
+              },
+            ]}
+          >
+            <ThemedText style={[styles.paymentChipText, { color: hasBags ? theme.textOnPrimary : theme.text }]}>
+              {hasBags ? "Checked bags ✓" : "+ Checked bags"}
+            </ThemedText>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {expanded && parts ? (
+        <View style={[styles.breakdown, { borderTopColor: theme.border }]}>
+          <ThemedText style={[styles.breakdownLine, { color: theme.textSecondary }]}>
+            Transit: {parts.transit.minutes} min · Venue buffer: {parts.venue_buffer.minutes} min
+          </ThemedText>
+          <ThemedText style={[styles.breakdownLine, { color: theme.textSecondary }]}>
+            Walking: {parts.walking_buffer.minutes} min · Traffic: {parts.variance_buffer.minutes} min
+          </ThemedText>
+          <ThemedText style={[styles.breakdownLine, { color: theme.textSecondary }]}>
+            Latest safe pickup: {fmtClock(plan.latest_safe_pickup)}
+          </ThemedText>
+        </View>
+      ) : null}
+
+      {err ? (
+        <ThemedText style={[styles.bookingMeta, { color: "#E5484D", marginTop: Spacing.xs }]}>{err}</ThemedText>
+      ) : null}
+
+      <View style={styles.actionRow}>
+        <Pressable onPress={() => setExpanded((v) => !v)} style={styles.detailsToggle}>
+          <ThemedText style={[styles.detailsToggleText, { color: theme.primary }]}>
+            {expanded ? "Hide timing" : "Timing"}
+          </ThemedText>
+          <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={theme.primary} />
+        </Pressable>
+        <Pressable
+          onPress={lockPickup}
+          disabled={busy || replanning}
+          style={({ pressed }) => [
+            styles.confirmButton,
+            { backgroundColor: theme.primary, opacity: busy || replanning ? 0.7 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] },
+          ]}
+        >
+          {busy ? (
+            <ActivityIndicator size="small" color={theme.textOnPrimary} />
+          ) : (
+            <ThemedText style={styles.confirmButtonText}>Lock This Pickup & Price</ThemedText>
+          )}
+        </Pressable>
+      </View>
+    </CardShell>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Dispatcher.
 // ---------------------------------------------------------------------------
 export function AssistantCard({
@@ -985,6 +1188,8 @@ export function AssistantCard({
       return FEATURES.prayerRides ? <PrayerCard card={card} /> : null;
     case "arrival":
       return FEATURES.onTimeArrivals ? <ArrivalCard card={card} /> : null;
+    case "arrival_plan":
+      return <ArrivalPlanCard card={card} />;
     case "rewards":
       return <RewardsCard card={card} />;
     case "missions":

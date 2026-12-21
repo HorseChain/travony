@@ -329,10 +329,10 @@ test("worldwide arrival plan and booking: London Heathrow (GBP) and Sydney (inte
   assert.equal(sPlan.tz_offset_minutes, 600, "uses longitude timezone approximation when browser offset is omitted outside configured countries");
 });
 
-test("chat page: auto-location boot, manual pickup fallback, worldwide search, and mobile composer wrap", () => {
+test("chat page: auto-location boot, conversational dynamic arrival_plan card (no multi-field form), and mobile composer wrap", () => {
   assert.ok(html.includes("autoLocate();"), "runs auto-location on page load");
-  assert.ok(html.includes('setAttribute("aria-label", "Pickup location")'), "has manual pickup search fallback");
-  assert.ok(html.includes("Search any airport worldwide"), "supports worldwide destination search");
   assert.ok(html.includes("/api/moment/reverse-geocode"), "reverse-geocodes auto-detected GPS");
+  assert.ok(html.includes('case "arrival_plan"'), "renders dynamic arrival_plan interactive card right in chat");
+  assert.ok(!html.includes("function momentForm("), "does not dump a multi-field form into the chat");
   assert.ok(html.includes("@media (max-width: 520px)"), "stacks composer buttons on narrow phones so placeholder is not clipped");
 });

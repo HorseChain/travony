@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { parseMessage, conversationalReply, buildLiveCard, type Point, type FollowUp, type HistoryEntry } from "./assistantRoutes";
 import { getQuote, searchPlaces } from "./bookingBrain";
+import { handleConversationalArrival } from "./conversationalArrival";
 
 // ============================================================================
 // Guest assistant — the signed-out chat on noderoad.net.
@@ -88,7 +89,8 @@ export async function guestTurn(
   text: string,
   pickup: Point | null,
   explicitDest: Point | null,
-  history: HistoryEntry[]
+  history: HistoryEntry[],
+  tzOffset?: number
 ): Promise<GuestTurnResult> {
   const parsed = explicitDest
     ? { intent: "book_ride" as const, destination: null as string | null, destinations: undefined as string[] | undefined, reply: null as string | null, fromBrain: false }
@@ -151,7 +153,23 @@ export async function guestTurn(
     ]);
   }
 
-  const personal = ["wallet", "ride_history", "active_ride", "rewards", "open_settings", "go_live", "order_coffee", "prayer_ride", "schedule_arrival"];
+  if (intent === "schedule_arrival") {
+    const arr = await handleConversationalArrival({
+      text,
+      history,
+      pickup,
+      tzOffsetMinutes: tzOffset,
+    });
+    return {
+      reply: arr.reply,
+      cards: arr.card ? [arr.card] : [],
+      followUps: arr.followUps.length > 0 ? arr.followUps : GUEST_FOLLOW_UPS,
+      intent,
+      needLocation: arr.needLocation,
+    };
+  }
+
+  const personal = ["wallet", "ride_history", "active_ride", "rewards", "open_settings", "go_live", "order_coffee", "prayer_ride"];
   if (personal.includes(intent)) {
     return done("Sign in to use that — it only takes a moment.", [], { signInRequired: true });
   }
@@ -171,11 +189,15 @@ router.post("/api/assistant/guest", async (req: any, res) => {
     const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 500) : "";
     if (!text) return res.status(400).json({ message: "Message text is required" });
 
+    const tzOffset = Number.isFinite(parseInt(String(req.body?.tzOffset), 10))
+      ? parseInt(String(req.body.tzOffset), 10)
+      : 0;
     const result = await guestTurn(
       text,
       parsePoint(req.body.pickup, "Current location"),
       parsePoint(req.body.destination, "Destination"),
-      cleanGuestHistory(req.body.history)
+      cleanGuestHistory(req.body.history),
+      tzOffset
     );
     res.json(result);
   } catch (error: any) {

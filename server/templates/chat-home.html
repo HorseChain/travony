@@ -402,6 +402,7 @@
         a.appendChild(bk); card.appendChild(a); return card;
       }
       case "booking": return bookingCard(c, card);
+      case "arrival_plan": arrivalCard(card, c.plan, c.requestBody, !!c.isFlight); return card;
       case "places":
         (c.places || []).forEach(function (pl) { card.appendChild(row("📍", pl.label || pl.address, pl.reason || pl.address, function () { send(pl.label || pl.address, { address: pl.address, lat: pl.lat, lng: pl.lng }); })); });
         return card;
@@ -595,8 +596,8 @@
     if (vstateName === "say") stopSay();
     stripChips(); addUser(text); setBusy(true); var t = typing();
     locate(false).then(function () {
-      var body = { text: text, pickup: pickup, destination: destination, history: history.slice(-10) };
-      if (me) { body.conversationId = convId; var n = new Date(); body.hour = n.getHours(); body.dow = n.getDay(); body.tzOffset = -n.getTimezoneOffset(); }
+      var body = { text: text, pickup: pickup, destination: destination, history: history.slice(-10), tzOffset: -new Date().getTimezoneOffset() };
+      if (me) { body.conversationId = convId; var n = new Date(); body.hour = n.getHours(); body.dow = n.getDay(); }
       return api(me ? "/api/assistant/message" : "/api/assistant/guest", { method: "POST", body: JSON.stringify(body) });
     }).then(function (d) {
       t.remove();
@@ -615,214 +616,14 @@
   }
 
 
-  /* ---------- moment pills + arrival card ---------- */
+  /* ---------- moment pills + dynamic arrival card (pure chat/voice, no forms) ---------- */
   function pillAction(act) {
     if (act === "live") { location.href = "/live"; return; }
     if (act === "prayer") { send("Take me to the nearest mosque before Adhan"); return; }
-    $("hero").hidden = true;
-    var m = addAssistant(act === "airport" ? "I have a flight — when should I leave? Tell me which airport and when it leaves." : "I need to be at a place by a time. Tell me where and when.", [], [], false);
-    m.appendChild(momentForm(act));
-    toBottom();
+    if (act === "airport") { send("I have a flight — when should I leave?"); return; }
+    send("I need to arrive at a place on time");
   }
-  function pad2(n) { return (n < 10 ? "0" : "") + n; }
-  function localInputValue(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes()); }
   function clock(iso) { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
-  function field(label, node) { var f = el("label", "field"); f.appendChild(el("span", null, label)); f.appendChild(node); return f; }
-  function option(value, text) { var o = el("option", null, text); o.value = value; return o; }
-  var PLACE_LABEL = { airport: "Airport", mall: "Mall", university: "University", mosque: "Mosque", office: "Office or other" };
-
-  function momentForm(kind) {
-    var card = el("div", "card enter"), p = el("div", "pad"); card.appendChild(p);
-    var formPickup = pickup ? Object.assign({}, pickup) : null;
-    var manualPickupEdited = false;
-
-    /* Pickup location with automatic detection + manual worldwide fallback */
-    var pWrap = el("div", "field"); pWrap.appendChild(el("span", null, "Pickup location"));
-    var pRow = el("div", "frow");
-    var pInp = el("input"); pInp.type = "text"; pInp.setAttribute("aria-label", "Pickup location");
-    pInp.placeholder = "Search your pickup address or city";
-    if (formPickup && formPickup.address) pInp.value = formPickup.address;
-    var gpsBtn = el("button", "gpsbtn", "Use GPS"); gpsBtn.type = "button";
-    pRow.appendChild(pInp); pRow.appendChild(gpsBtn); pWrap.appendChild(pRow);
-    var pSugs = el("div", "sugs"); pSugs.hidden = true; pWrap.appendChild(pSugs);
-    p.appendChild(pWrap);
-
-    var typeSel = el("select"); typeSel.setAttribute("aria-label", "Kind of place");
-    ["airport", "mall", "university", "mosque", "office"].forEach(function (t) { typeSel.appendChild(option(t, PLACE_LABEL[t])); });
-    typeSel.value = kind === "airport" ? "airport" : "mall";
-    if (kind !== "airport") p.appendChild(field("Kind of place", typeSel));
-
-    /* Worldwide place search + nearby curated list */
-    var chosenDest = null;
-    var dWrap = el("div", "field");
-    dWrap.appendChild(el("span", null, kind === "airport" ? "Search any airport worldwide" : "Search any place worldwide"));
-    var dInp = el("input"); dInp.type = "text";
-    dInp.setAttribute("aria-label", kind === "airport" ? "Search any airport worldwide" : "Search any place worldwide");
-    dInp.placeholder = kind === "airport" ? "Type any airport name or city" : "Type any place, venue, or city";
-    dWrap.appendChild(dInp);
-    var dSugs = el("div", "sugs"); dSugs.hidden = true; dWrap.appendChild(dSugs);
-    var dPicked = el("div", "picked"); dPicked.hidden = true; dWrap.appendChild(dPicked);
-    p.appendChild(dWrap);
-
-    var placeSel = el("select"); placeSel.setAttribute("aria-label", "Place");
-    p.appendChild(field(kind === "airport" ? "Or choose a nearby airport" : "Or choose a nearby place", placeSel));
-
-    function setChosenDest(item) {
-      chosenDest = item;
-      dSugs.hidden = true; dSugs.textContent = "";
-      if (item) {
-        placeSel.value = "";
-        dInp.value = item.name;
-        dPicked.textContent = "";
-        dPicked.appendChild(el("span", null, "Selected: " + item.name));
-        var clr = el("button", null, "✕"); clr.type = "button"; clr.setAttribute("aria-label", "Clear selected place");
-        clr.onclick = function () { setChosenDest(null); dInp.value = ""; };
-        dPicked.appendChild(clr);
-        dPicked.hidden = false;
-      } else {
-        dPicked.hidden = true; dPicked.textContent = "";
-      }
-    }
-
-    function loadPlaces() {
-      placeSel.textContent = ""; placeSel.appendChild(option("", "Loading…")); placeSel.disabled = true;
-      var q = "/api/moment/places?type=" + encodeURIComponent(typeSel.value);
-      if (formPickup && isFinite(formPickup.lat) && isFinite(formPickup.lng)) {
-        q += "&lat=" + encodeURIComponent(formPickup.lat) + "&lng=" + encodeURIComponent(formPickup.lng);
-      }
-      api(q).then(function (d) {
-        placeSel.textContent = ""; placeSel.appendChild(option("", "Choose a place"));
-        (d.places || []).forEach(function (x) {
-          if (!x.id) return;
-          var lbl = x.name + (x.distanceKm != null ? " (" + x.distanceKm + " km)" : "");
-          placeSel.appendChild(option(x.id, lbl));
-        });
-        placeSel.disabled = false;
-      }).catch(function () { placeSel.textContent = ""; placeSel.appendChild(option("", "Places are unavailable right now")); });
-    }
-    placeSel.onchange = function () { if (placeSel.value) setChosenDest(null); };
-    typeSel.onchange = function () { setChosenDest(null); loadPlaces(); };
-    loadPlaces();
-
-    /* Keep form pickup synced with auto-detected GPS until user edits manually */
-    pickupListeners.push(function (next) {
-      if (!next || manualPickupEdited) return;
-      var moved = !formPickup || Math.abs(formPickup.lat - next.lat) > 0.01 || Math.abs(formPickup.lng - next.lng) > 0.01;
-      formPickup = Object.assign({}, next);
-      pInp.value = next.address || "Current location";
-      if (moved) loadPlaces();
-    });
-
-    gpsBtn.onclick = function () {
-      manualPickupEdited = false; gpsBtn.disabled = true; gpsBtn.textContent = "Locating…";
-      locate(true).then(function (got) {
-        gpsBtn.disabled = false; gpsBtn.textContent = "Use GPS";
-        if (got) { formPickup = Object.assign({}, got); pInp.value = got.address || "Current location"; pSugs.hidden = true; loadPlaces(); }
-        else { err.textContent = "Location access was blocked. Type your pickup address or city above."; err.hidden = false; }
-      });
-    };
-
-    var pTimer = null;
-    pInp.oninput = function () {
-      manualPickupEdited = true; formPickup = null;
-      clearTimeout(pTimer);
-      var q = pInp.value.trim();
-      if (q.length < 2) { pSugs.hidden = true; pSugs.textContent = ""; return; }
-      pTimer = setTimeout(function () {
-        var url = "/api/moment/geocode?q=" + encodeURIComponent(q);
-        if (pickup && isFinite(pickup.lat) && isFinite(pickup.lng)) url += "&lat=" + encodeURIComponent(pickup.lat) + "&lng=" + encodeURIComponent(pickup.lng);
-        api(url).then(function (d) {
-          pSugs.textContent = "";
-          var list = d.places || [];
-          if (!list.length) { pSugs.hidden = true; return; }
-          list.forEach(function (item) {
-            var b = el("button", "sug", item.address); b.type = "button";
-            b.onclick = function () {
-              formPickup = { address: item.address, lat: item.lat, lng: item.lng, source: "manual" };
-              setPickup(formPickup);
-              pInp.value = item.address;
-              pSugs.hidden = true; pSugs.textContent = "";
-              loadPlaces();
-            };
-            pSugs.appendChild(b);
-          });
-          pSugs.hidden = false;
-        }).catch(function () { pSugs.hidden = true; });
-      }, 300);
-    };
-
-    var dTimer = null;
-    dInp.oninput = function () {
-      chosenDest = null; dPicked.hidden = true;
-      clearTimeout(dTimer);
-      var q = dInp.value.trim();
-      if (q.length < 2) { dSugs.hidden = true; dSugs.textContent = ""; return; }
-      dTimer = setTimeout(function () {
-        var url = "/api/moment/places?worldwide=1&type=" + encodeURIComponent(typeSel.value) + "&q=" + encodeURIComponent(q);
-        var ref = formPickup || pickup;
-        if (ref && isFinite(ref.lat) && isFinite(ref.lng)) url += "&lat=" + encodeURIComponent(ref.lat) + "&lng=" + encodeURIComponent(ref.lng);
-        api(url).then(function (d) {
-          dSugs.textContent = "";
-          var list = d.places || [];
-          if (!list.length) { dSugs.hidden = true; return; }
-          list.slice(0, 6).forEach(function (item) {
-            var b = el("button", "sug"); b.type = "button";
-            b.appendChild(document.createTextNode(item.name));
-            var sub = (item.distanceKm != null ? item.distanceKm + " km · " : "") + (item.source === "hub" ? "Listed venue" : "Worldwide place");
-            b.appendChild(el("small", null, sub));
-            b.onclick = function () { setChosenDest({ id: item.id || null, name: item.name, lat: item.lat, lng: item.lng, venue_type: typeSel.value }); };
-            dSugs.appendChild(b);
-          });
-          dSugs.hidden = false;
-        }).catch(function () { dSugs.hidden = true; });
-      }, 300);
-    };
-
-    var when = el("input"); when.type = "datetime-local";
-    var d0 = new Date(Date.now() + 4 * 3600000); d0.setMinutes(Math.ceil(d0.getMinutes() / 5) * 5, 0, 0);
-    when.value = localInputValue(d0);
-    p.appendChild(field(kind === "airport" ? "When does your flight leave?" : "When do you need to be there?", when));
-    var intl = true, bags = false;
-    if (kind === "airport") {
-      var seg = el("div", "seg"); seg.style.marginTop = "12px";
-      ["International", "Domestic"].forEach(function (t) {
-        var b = el("button", null, t); b.type = "button"; b.setAttribute("aria-pressed", t === "International" ? "true" : "false");
-        b.onclick = function () { intl = t === "International"; var all = seg.children; for (var i = 0; i < all.length; i++) all[i].setAttribute("aria-pressed", all[i] === b ? "true" : "false"); };
-        seg.appendChild(b);
-      });
-      p.appendChild(seg);
-      var bagRow = el("label", "field"); bagRow.style.flexDirection = "row"; bagRow.style.alignItems = "center"; bagRow.style.gap = "8px";
-      var bag = el("input"); bag.type = "checkbox"; bag.style.minHeight = "auto"; bag.onchange = function () { bags = bag.checked; };
-      bagRow.appendChild(bag); bagRow.appendChild(el("span", null, "I have bags to check in")); p.appendChild(bagRow);
-    }
-    var err = el("div", "err"); err.hidden = true; err.style.padding = "8px 0 0"; p.appendChild(err);
-    var a = el("div", "actions"); var go = el("button", "btn p", "Plan my pickup"); go.type = "button"; a.appendChild(go); card.appendChild(a);
-    go.onclick = function () {
-      err.hidden = true;
-      var hasHub = !!placeSel.value || (chosenDest && chosenDest.id);
-      if (!hasHub && !chosenDest) { err.textContent = "Choose or search a place first."; err.hidden = false; return; }
-      var dl = new Date(when.value); if (isNaN(dl.getTime())) { err.textContent = "Pick a date and time."; err.hidden = false; return; }
-      go.disabled = true; go.textContent = "Planning…";
-      var ensureOrigin = formPickup ? Promise.resolve(formPickup) : locate(false).then(function (g) { if (g) formPickup = Object.assign({}, g); return formPickup; });
-      ensureOrigin.then(function (origin) {
-        if (!origin) throw new Error("Allow location access or search your pickup address above.");
-        var profile = kind === "airport" ? { flight_type: intl ? "international" : "domestic", baggage: bags } : { venue_type: typeSel.value };
-        var body = {
-          deadline: dl.toISOString(),
-          origin: origin,
-          tzOffsetMinutes: -new Date().getTimezoneOffset(),
-          profile: profile
-        };
-        if (placeSel.value) body.destinationId = placeSel.value;
-        else if (chosenDest && chosenDest.id) body.destinationId = chosenDest.id;
-        else body.destination = { name: chosenDest.name, lat: chosenDest.lat, lng: chosenDest.lng, venue_type: chosenDest.venue_type || typeSel.value };
-        return api("/api/moment/arrival-plan", { method: "POST", body: JSON.stringify(body) }).then(function (plan) {
-          card.textContent = ""; arrivalCard(card, plan, body, kind === "airport"); toBottom();
-        });
-      }).catch(function (e) { err.textContent = e.message; err.hidden = false; go.disabled = false; go.textContent = "Plan my pickup"; });
-    };
-    return card;
-  }
 
   function arrivalCard(card, plan, body, isFlight) {
     var parts = plan.parts, fare = plan.locked_fare, dest = plan.destination.name;
@@ -842,6 +643,24 @@
     if (plan.availability && plan.availability.status === "no_local_drivers_yet") {
       var av = el("div", "meta", plan.availability.note); av.style.marginTop = "6px"; p.appendChild(av);
     }
+    if (isFlight && body && body.profile) {
+      var opts = el("div", "chips"); opts.style.marginTop = "10px";
+      var isIntl = body.profile.flight_type !== "domestic";
+      var hasBags = !!body.profile.baggage;
+      var replan = function (nextProfile) {
+        var nextBody = Object.assign({}, body, { profile: nextProfile });
+        api("/api/moment/arrival-plan", { method: "POST", body: JSON.stringify(nextBody) }).then(function (nextPlan) {
+          card.textContent = ""; arrivalCard(card, nextPlan, nextBody, true);
+        }).catch(function () {});
+      };
+      var fBtn = el("button", "chip", isIntl ? "International · switch to Domestic" : "Domestic · switch to International");
+      fBtn.type = "button";
+      fBtn.onclick = function () { replan({ flight_type: isIntl ? "domestic" : "international", baggage: hasBags }); };
+      var bBtn = el("button", "chip", hasBags ? "Checked bags ✓" : "+ Checked bags");
+      bBtn.type = "button";
+      bBtn.onclick = function () { replan({ flight_type: isIntl ? "international" : "domestic", baggage: !hasBags }); };
+      opts.appendChild(fBtn); opts.appendChild(bBtn); p.appendChild(opts);
+    }
     var det = el("details", "detail"); det.appendChild(el("summary", null, "See timing breakdown"));
     [["Transit time", parts.transit.minutes], [plan.destination.venue_type === "mosque" ? "Wudu & parking buffer" : "Venue buffer", parts.venue_buffer.minutes],
      ["Walking buffer", parts.walking_buffer.minutes], ["Traffic buffer", parts.variance_buffer.minutes]].forEach(function (x) {
@@ -860,7 +679,7 @@
         ok.appendChild(el("div", "text", "Pickup at " + clock(d.plan.recommended_pickup) + " for " + money(d.plan.locked_fare.currency, d.plan.locked_fare.amount) + ". A driver will be sent ahead of time."));
         card.appendChild(ok);
       }).catch(function (e) {
-        if (e.status === 409 && e.data && e.data.plan) { card.textContent = ""; arrivalCard(card, e.data.plan, body, isFlight); return; } /* price moved: show the new card quietly */
+        if (e.status === 409 && e.data && e.data.plan) { card.textContent = ""; arrivalCard(card, e.data.plan, body, isFlight); return; }
         lock.disabled = false; err.textContent = e.message; err.hidden = false;
       });
     };
@@ -985,8 +804,8 @@
   function sendVoice(blob) {
     stripChips(); setBusy(true);
     Promise.all([blobToB64(blob), locate()]).then(function (a) {
-      var body = { audio: a[0], pickup: pickup, history: history.slice(-10) };
-      if (me) { var n = new Date(); body.pending = vpending; body.conversationId = convId; body.hour = n.getHours(); body.dow = n.getDay(); body.tzOffset = -n.getTimezoneOffset(); body.wantAudio = true; }
+      var body = { audio: a[0], pickup: pickup, history: history.slice(-10), tzOffset: -new Date().getTimezoneOffset() };
+      if (me) { var n = new Date(); body.pending = vpending; body.conversationId = convId; body.hour = n.getHours(); body.dow = n.getDay(); body.wantAudio = true; }
       return api(me ? "/api/voice/turn" : "/api/assistant/guest-voice", { method: "POST", body: JSON.stringify(body) });
     }).then(function (d) {
       var prev = pendingBook;

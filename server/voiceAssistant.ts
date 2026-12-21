@@ -697,11 +697,15 @@ voiceRouter.post("/api/assistant/guest-voice", async (req: any, res) => {
     }
 
     const pickup = parseLinkPoint(req.body.pickup);
+    const tzOffset = Number.isFinite(parseInt(String(req.body?.tzOffset), 10))
+      ? parseInt(String(req.body.tzOffset), 10)
+      : 0;
     const result = await guestTurn(
       toTurnText(transcript),
       pickup ? { address: "Current location", lat: pickup.lat, lng: pickup.lng } : null,
       null,
-      cleanGuestHistory(req.body.history)
+      cleanGuestHistory(req.body.history),
+      tzOffset
     );
     const { speech, audio } = await speak(`${result.reply} ${speechFactsForCard(result.cards[0])}`.trim());
     console.log(`[voice] guest-turn ip=${ip} stt=${sttMs}ms total=${Date.now() - tStart}ms intent=${result.intent}`);

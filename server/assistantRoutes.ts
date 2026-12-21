@@ -20,6 +20,7 @@ import { searchPlaces } from "./bookingBrain";
 import { COFFEE_MENU } from "./coffeeService";
 import { brainRespond, type BrainContext } from "./assistantBrain";
 import { priceRoute } from "./multiStop";
+import { handleConversationalArrival } from "./conversationalArrival";
 
 const router: RouterType = Router();
 
@@ -97,7 +98,7 @@ export function keywordParse(text: string): ParsedMessage | null {
   if (hasAny("prayer", "mosque", "salah", "fajr", "dhuhr", "asr", "maghrib", "isha", "jumuah")) {
     return { intent: "prayer_ride", destination: null, reply: null };
   }
-  if (hasAny("schedule", "arrive by", "arrival", "on time", "on-time")) {
+  if (hasAny("schedule", "arrive by", "arrive at", "arrival", "on time", "on-time", "airport run", "when should i leave", "i have a flight", "flight from", "need to be at")) {
     return { intent: "schedule_arrival", destination: null, reply: null };
   }
   if (hasAny("go live", "start a live", "start streaming", "start a stream", "broadcast my")) {
@@ -195,10 +196,22 @@ export async function parseMessage(
   history: HistoryEntry[],
   ctx: BrainContext
 ): Promise<ParsedMessage> {
+  // If the assistant just asked for the airport/place/time in an arrival flow,
+  // treat the rider's reply (typed or spoken) as part of that arrival turn.
+  const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.text || "";
+  if (
+    /\b(which airport|where do you need to (?:be|arrive)|what time does your flight|what time do you need to be)\b/i.test(
+      lastAssistant
+    ) &&
+    !/\b(cancel|never ?mind|stop|forget it)\b/i.test(text)
+  ) {
+    return { intent: "schedule_arrival", destination: null, reply: null };
+  }
+
   const kw = keywordParse(text);
   const words = text.trim().split(/\s+/).filter(Boolean).length;
   const looksLikeQuestion = /\?\s*$/.test(text.trim()) || /^(what|why|how|when|where|who|which|is|are|do|does|can|could|should|tell|explain)\b/i.test(text.trim());
-  const keywordIsSure = !!kw && words <= 6 && !(looksLikeQuestion && (kw.intent === "book_ride" || kw.intent === "help"));
+  const keywordIsSure = !!kw && (kw.intent === "schedule_arrival" || (words <= 6 && !(looksLikeQuestion && (kw.intent === "book_ride" || kw.intent === "help"))));
   if (keywordIsSure && kw) return kw;
   const smart = await llmParse(text, history, ctx);
   if (smart) return smart;
@@ -1053,12 +1066,23 @@ export async function runAssistantTurn(
       }
 
       case "schedule_arrival": {
-        card = await buildArrivalCard(userId);
-        if (!reply)
-          reply =
-            (card.arrivals.length > 0
-              ? "Your scheduled arrivals:"
-              : "Tell me where you need to be and when — I'll dispatch the ride so you arrive on time. Set one up:");
+        const arrivalRes = await handleConversationalArrival({
+          text,
+          history,
+          pickup,
+          tzOffsetMinutes: tzOffset,
+        });
+        card = arrivalRes.card;
+        reply = arrivalRes.reply;
+        if (arrivalRes.followUps.length > 0) {
+          return {
+            reply,
+            card: card || null,
+            cards: card ? [card] : [],
+            followUps: arrivalRes.followUps,
+            intent: parsed.intent,
+          };
+        }
         break;
       }
 
