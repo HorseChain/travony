@@ -1,4 +1,6 @@
 import { storage } from "./storage";
+import { readTraffic } from "./liveTraffic";
+import { clockAddOns, demandAddOn, trafficAddOn, waitingRidersNear, DEMAND_RADIUS_KM, type AddOn } from "./priceAddOns";
 import { getRegionByCode } from "./regionService";
 
 interface DriverScore {
@@ -34,16 +36,12 @@ interface PriceBreakdown {
   platformFee: number;
   total: number;
   driverEarnings: number;
-  savings: number;
+  addOns: { label: string; percent: number }[];
+  addOnPercent: number;
+  trafficChecked: boolean;
   priceExplanation: string[];
   currency: string;
   surgeCap: number;
-}
-
-interface DemandData {
-  activeRides: number;
-  availableDrivers: number;
-  demandRatio: number;
 }
 
 function calculateDistance(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -55,71 +53,6 @@ function calculateDistance(lat1: number, lng1: number, lat2: number, lng2: numbe
     Math.sin(dLng / 2) * Math.sin(dLng / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
-}
-
-function getTimeOfDayMultiplier(): { multiplier: number; reason: string } {
-  const hour = new Date().getHours();
-  
-  if (hour >= 7 && hour <= 9) {
-    return { multiplier: 1.15, reason: "Morning rush hour" };
-  }
-  if (hour >= 17 && hour <= 19) {
-    return { multiplier: 1.20, reason: "Evening rush hour" };
-  }
-  if (hour >= 22 || hour <= 5) {
-    return { multiplier: 1.10, reason: "Late night surcharge" };
-  }
-  if (hour >= 13 && hour <= 15) {
-    return { multiplier: 0.95, reason: "Off-peak discount" };
-  }
-  return { multiplier: 1.0, reason: "Standard rate" };
-}
-
-function getTrafficMultiplier(distance: number): { multiplier: number; reason: string } {
-  const hour = new Date().getHours();
-  const isWeekend = [0, 6].includes(new Date().getDay());
-  
-  if (isWeekend) {
-    return { multiplier: 0.95, reason: "Weekend - less traffic" };
-  }
-  
-  if ((hour >= 7 && hour <= 9) || (hour >= 17 && hour <= 19)) {
-    if (distance > 10) {
-      return { multiplier: 1.25, reason: "Heavy traffic on long route" };
-    }
-    return { multiplier: 1.15, reason: "Rush hour traffic" };
-  }
-  
-  return { multiplier: 1.0, reason: "Normal traffic" };
-}
-
-async function getDemandData(lat: number, lng: number): Promise<DemandData> {
-  const activeRides = await storage.getActiveRidesCount();
-  const availableDrivers = await storage.getAvailableDriversCount(lat, lng, 10);
-  
-  const demandRatio = availableDrivers > 0 ? activeRides / availableDrivers : 2;
-  
-  return {
-    activeRides,
-    availableDrivers,
-    demandRatio: Math.min(demandRatio, 3),
-  };
-}
-
-function getDemandMultiplier(demandRatio: number): { multiplier: number; reason: string } {
-  if (demandRatio <= 0.5) {
-    return { multiplier: 0.90, reason: "Low demand - 10% discount" };
-  }
-  if (demandRatio <= 1) {
-    return { multiplier: 1.0, reason: "Normal demand" };
-  }
-  if (demandRatio <= 1.5) {
-    return { multiplier: 1.10, reason: "High demand (+10%)" };
-  }
-  if (demandRatio <= 2) {
-    return { multiplier: 1.20, reason: "Very high demand (+20%)" };
-  }
-  return { multiplier: 1.30, reason: "Peak demand - capped at +30%" };
 }
 
 export async function findOptimalDrivers(
@@ -254,15 +187,22 @@ export async function calculateOptimalPrice(
   const distanceCharge = distance * perKmRate;
   const timeCharge = estimatedMinutes * perMinuteRate;
 
-  // flat = no dynamic multipliers at all. Used for Verified Arrivals, whose
+  // flat = no add-ons or discounts at all. Used for Verified Arrivals, whose
   // fare is locked before dispatch and never carries demand, time-of-day or
   // traffic pricing.
-  const noMultiplier = { multiplier: 1, reason: "" };
-  const demandData = opts.flat ? null : await getDemandData(pickupLat, pickupLng);
-  const demandInfo = demandData ? getDemandMultiplier(demandData.demandRatio) : noMultiplier;
-
-  const timeOfDayInfo = opts.flat ? noMultiplier : getTimeOfDayMultiplier();
-  const trafficInfo = opts.flat ? noMultiplier : getTrafficMultiplier(distance);
+  const [waiting, freeDrivers, traffic] = opts.flat
+    ? [0, 0, null]
+    : await Promise.all([
+        waitingRidersNear(pickupLat, pickupLng),
+        storage.getAvailableDriversCount(pickupLat, pickupLng, DEMAND_RADIUS_KM),
+        readTraffic(pickupLat, pickupLng, dropoffLat, dropoffLng),
+      ]);
+  const demand = opts.flat ? null : demandAddOn(waiting, freeDrivers);
+  const clock = opts.flat ? [] : clockAddOns(regionCode);
+  const road = trafficAddOn(traffic);
+  const applied = [demand, ...clock, road].filter((x): x is AddOn => x !== null);
+  const product = (list: AddOn[]) => list.reduce((m, x) => m * x.multiplier, 1);
+  const addOns = applied.map((x) => ({ label: x.label, percent: Math.round((x.multiplier - 1) * 100) }));
 
   const priceExplanation: string[] = [];
   
@@ -272,20 +212,14 @@ export async function calculateOptimalPrice(
 
   let subtotal = baseFare + distanceCharge + timeCharge;
 
-  if (demandInfo.multiplier !== 1) {
-    priceExplanation.push(`${demandInfo.reason}: ${((demandInfo.multiplier - 1) * 100).toFixed(0)}%`);
-  }
-  if (timeOfDayInfo.multiplier !== 1) {
-    priceExplanation.push(`${timeOfDayInfo.reason}: ${((timeOfDayInfo.multiplier - 1) * 100).toFixed(0)}%`);
-  }
-  if (trafficInfo.multiplier !== 1) {
-    priceExplanation.push(`${trafficInfo.reason}: ${((trafficInfo.multiplier - 1) * 100).toFixed(0)}%`);
+  for (const addOn of addOns) {
+    priceExplanation.push(`${addOn.label}: ${addOn.percent > 0 ? "+" : ""}${addOn.percent}%`);
   }
 
-  const combinedMultiplier = Math.min(
-    demandInfo.multiplier * timeOfDayInfo.multiplier * trafficInfo.multiplier,
-    surgeCap
-  );
+  const combinedMultiplier = Math.min(product(applied), surgeCap);
+  if (product(applied) > surgeCap) {
+    priceExplanation.push(`Add-ons are capped at +${Math.round((surgeCap - 1) * 100)}%`);
+  }
 
   const adjustedTotal = Math.max(subtotal * combinedMultiplier, vehicleMinFare);
 
@@ -297,24 +231,19 @@ export async function calculateOptimalPrice(
   priceExplanation.push(`Platform fee (${platformFeePctLabel}%): ${currency} ${platformFee.toFixed(2)}`);
   priceExplanation.push(`Driver receives: ${currency} ${driverEarnings.toFixed(2)}`);
 
-  const regularPrice = subtotal * 1.25;
-  const savings = Math.max(0, regularPrice - total);
-
-  if (savings > 0) {
-    priceExplanation.push(`AI optimization saved you: ${currency} ${savings.toFixed(2)}`);
-  }
-
   return {
     baseFare,
     distanceCharge: Math.round(distanceCharge * 100) / 100,
     timeCharge: Math.round(timeCharge * 100) / 100,
-    demandMultiplier: demandInfo.multiplier,
-    timeOfDayMultiplier: timeOfDayInfo.multiplier,
-    trafficMultiplier: trafficInfo.multiplier,
+    demandMultiplier: demand?.multiplier ?? 1,
+    timeOfDayMultiplier: product(clock),
+    trafficMultiplier: road?.multiplier ?? 1,
     platformFee: Math.round(platformFee * 100) / 100,
     total: Math.round(total * 100) / 100,
     driverEarnings: Math.round(driverEarnings * 100) / 100,
-    savings: Math.round(savings * 100) / 100,
+    addOns,
+    addOnPercent: Math.round((combinedMultiplier - 1) * 100),
+    trafficChecked: traffic !== null,
     priceExplanation,
     currency,
     surgeCap,

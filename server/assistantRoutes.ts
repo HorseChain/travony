@@ -295,6 +295,7 @@ export async function buildBookingCard(
       distanceCharge: rp.distanceCharge,
       timeCharge: rp.timeCharge,
       priceExplanation: rp.priceExplanation,
+      addOns: rp.addOns,
     };
     dist = rp.distanceKm;
     duration = rp.durationMin;
@@ -327,6 +328,7 @@ export async function buildBookingCard(
     durationMin: duration,
     surgeMultiplier: Math.round(combinedMultiplier * 100) / 100,
     priceExplanation: pricing.priceExplanation,
+    addOns: pricing.addOns,
     walletBalance,
     savedCard,
     cardAvailable,

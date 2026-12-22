@@ -22,6 +22,8 @@ import { ThemedView } from "@/components/ThemedView";
 import { Card } from "@/components/Card";
 import GiftSheet from "@/components/rewards/GiftSheet";
 import { useTheme } from "@/hooks/useTheme";
+import { UnpaidRideNotice } from "@/components/UnpaidRideNotice";
+import { useRidePayment } from "@/hooks/useRidePayment";
 import { Colors, Spacing, BorderRadius, Typography } from "@/constants/theme";
 import type { HomeStackParamList } from "@/navigation/HomeStackNavigator";
 
@@ -94,6 +96,8 @@ export default function InvoiceScreen() {
     enabled: !!rideId && !!ride && (ride as any).status === "completed",
   });
   const paidWithLabel = receiptInfo?.payment?.label;
+  const { data: paymentState } = useRidePayment(rideId);
+  const amountDue = paymentState?.status === "unpaid" || paymentState?.status === "processing";
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
@@ -275,6 +279,8 @@ export default function InvoiceScreen() {
 
           <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
+          <UnpaidRideNotice rideId={rideId} />
+
           <View style={styles.paymentSection}>
             <ThemedText style={[styles.sectionLabel, { color: theme.textMuted }]}>
               Payment Summary
@@ -308,7 +314,7 @@ export default function InvoiceScreen() {
             </View>
 
             <View style={[styles.totalRow, { borderTopColor: theme.border }]}>
-              <ThemedText style={styles.totalLabel}>Total Paid</ThemedText>
+              <ThemedText style={styles.totalLabel}>{amountDue ? "Amount due" : "Total Paid"}</ThemedText>
               <ThemedText style={[styles.totalValue, { color: Colors.travonyGreen }]}>
                 {currencySymbol} {fare}
               </ThemedText>

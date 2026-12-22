@@ -617,6 +617,7 @@ async function executeTool(
             distanceKm: Math.round(dist * 10) / 10,
             durationMin: duration,
             surgeMultiplier: Math.round(multiplier * 100) / 100,
+            addOns: pricing.addOns,
             priceExplanation: pricing.priceExplanation,
             walletBalance,
             confirmPayload: {
@@ -1192,6 +1193,7 @@ async function executeTool(
             distanceKm: Math.round(dist * 10) / 10,
             durationMin: estDurationMin,
             surgeMultiplier: Math.round(multiplier * 100) / 100,
+            addOns: pricing.addOns,
             priceExplanation: pricing.priceExplanation || [
               `Base: ${pricing.currency} ${pricing.baseFare?.toFixed(2) || "—"}`,
               `Distance: ${pricing.currency} ${pricing.distanceCharge?.toFixed(2) || "—"}`,

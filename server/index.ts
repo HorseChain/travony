@@ -600,6 +600,9 @@ function configureExpoAndLanding(app: express.Application) {
   // Serve PWA files (manifest.json, service worker, icons)
   app.use(express.static(path.resolve(process.cwd(), "server", "public")));
 
+  // Travony Proof design system (tokens, components, preview). See design-system/docs/AGENTS.md.
+  app.use("/ds", express.static(path.resolve(process.cwd(), "design-system")));
+
   log("Expo routing: Checking expo-platform header on / and /manifest");
   log("PWA: Serving manifest.json and service worker from /server/public");
 }

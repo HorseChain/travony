@@ -68,6 +68,40 @@ async function walletCurrency(userId: string): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------
+// Where a finished ride stands on payment (its rider or its driver only)
+// ---------------------------------------------------------------------------
+riderCardRouter.get("/api/rides/:id/payment", requireUser, async (req, res) => {
+  try {
+    const userId = (req as Authed).cardUserId;
+    const [ride] = await db.select().from(rides).where(eq(rides.id, req.params.id));
+    const isRider = !!ride && ride.customerId === userId;
+    const driver = ride && !isRider ? await storage.getDriverByUserId(userId) : null;
+    if (!ride || (!isRider && (!driver || ride.driverId !== driver.id))) return res.status(404).json({ message: "Ride not found" });
+
+    const method = ride.paymentMethod;
+    // "none": nothing is collected through us (unfinished, cash, or free).
+    if (ride.status !== "completed" || (method !== "card" && method !== "wallet") || !(Number(ride.actualFare || ride.estimatedFare) > 0)) {
+      return res.json({ status: "none", method });
+    }
+    const [settled] = await db.select({ id: rideSettlements.id }).from(rideSettlements).where(eq(rideSettlements.rideId, ride.id));
+    if (settled) return res.json({ status: "paid", method });
+    const [pending] = await db.select().from(payments).where(and(eq(payments.rideId, ride.id), eq(payments.status, "pending")));
+    if (!pending) return res.json({ status: "processing", method });
+
+    const due = { status: "unpaid", method, amount: Number(pending.amount), currency: ride.currency || "AED" };
+    if (!isRider) return res.json(due);
+    const [u] = await db.select({ balance: users.walletBalance }).from(users).where(eq(users.id, userId));
+    const card = await getSavedCard(userId);
+    res.json({
+      ...due,
+      walletOk: Number(u?.balance || 0) + 0.0001 >= due.amount,
+      cardAvailable: cardCurrencyOk(due.currency) && (await cardPaymentsAvailable()),
+      savedCard: card ? { ...card, label: cardLabel(card) } : null,
+    });
+  } catch (e) { fail(res, e, "Could not check the payment"); }
+});
+
+// ---------------------------------------------------------------------------
 // Saved card
 // ---------------------------------------------------------------------------
 riderCardRouter.get("/api/payments/card", requireUser, async (req, res) => {
@@ -83,9 +117,10 @@ riderCardRouter.post("/api/payments/card/setup", requireUser, async (req, res) =
     const userId = (req as Authed).cardUserId;
     if (limited(`setup:${userId}`, 6)) return res.status(429).json({ message: "Too many attempts, wait a moment" });
     const base = originFor(req);
-    const web = req.body?.client === "web";
-    const done = `${base}/payments/card-done?session_id={CHECKOUT_SESSION_ID}${web ? "&client=web" : ""}`;
-    const cancel = web ? `${base}/?card=cancelled` : `${base}/payments/card-done?cancelled=1`;
+    // Web pages come back to themselves; the app gets a plain "close this page" screen.
+    const web = req.body?.client === "web" ? "/" : req.body?.client === "try" ? "/try" : null;
+    const done = `${base}/payments/card-done?session_id={CHECKOUT_SESSION_ID}${web ? `&client=${req.body.client}` : ""}`;
+    const cancel = web ? `${base}${web}?card=cancelled` : `${base}/payments/card-done?cancelled=1`;
     res.json({ url: await startCardSetup(userId, done, cancel) });
   } catch (e) { fail(res, e, "Could not open the card page"); }
 });
@@ -115,7 +150,7 @@ main{max-width:420px;padding:32px 24px;text-align:center}h1{font-size:22px;margi
 // Stripe sends the rider here after the card page. No sign-in is needed: the session id is
 // unguessable and the session itself (read from Stripe) says which account it belongs to.
 riderCardRouter.get("/payments/card-done", async (req, res) => {
-  const web = req.query.client === "web";
+  const web = req.query.client === "web" ? "/" : req.query.client === "try" ? "/try" : null;
   if (req.query.cancelled) {
     return res.type("html").send(donePage("No card added", "You can close this page and go back to the app."));
   }
@@ -128,7 +163,7 @@ riderCardRouter.get("/payments/card-done", async (req, res) => {
       console.error("[card] card-done sync failed:", e?.message || e);
     }
   }
-  if (web) return res.redirect(302, saved ? "/?card=added" : "/?card=failed");
+  if (web) return res.redirect(302, `${web}?card=${saved ? "added" : "failed"}`);
   res.type("html").send(saved
     ? donePage("Card saved", "Your card is ready. You can close this page and go back to the app.")
     : donePage("Card not saved", "Something went wrong. Close this page and try again in the app."));

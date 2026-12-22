@@ -33,13 +33,14 @@ import { storage } from "./storage";
 import * as brain from "./bookingBrain";
 import { randomUUID } from "crypto";
 import { publicTrackUrl } from "./trackLinks";
+import { placeHold, releaseHold, cardCurrencyOk, CardError } from "./riderCard";
 
 export const rideLinkRouter = Router();
 
 // ---------------------------------------------------------------------------
 // Auth: same Bearer session tokens the apps get from /api/auth/verify-otp
 // ---------------------------------------------------------------------------
-async function requireLinkAuth(req: any, res: any, next: any) {
+export async function requireLinkAuth(req: any, res: any, next: any) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
     return res.status(401).json({ message: "Authentication required" });
@@ -174,6 +175,21 @@ rideLinkRouter.post("/api/ridelink/book", requireLinkAuth, async (req: any, res)
     }
     const choice = quote.estimates.find((e) => e.type === vehicleType) || quote.estimates[0];
 
+    // A page that showed a price sends it back; a different price is never booked silently.
+    const expectedFare = Number(req.body?.expectedFare);
+    if (req.body?.expectedFare != null && !(Math.abs(expectedFare - choice.fare) < 0.005)) {
+      return res.status(409).json({
+        code: "FARE_CHANGED",
+        fare: choice.fare,
+        currency: quote.currency,
+        message: `The price changed to ${quote.currency} ${choice.fare.toFixed(2)}. Confirm again if you accept it.`,
+      });
+    }
+    const paymentMethod = req.body?.paymentMethod === "card" ? "card" : "cash";
+    if (paymentMethod === "card" && !cardCurrencyOk(quote.currency)) {
+      return res.status(400).json({ code: "card_currency", message: "Card payment is not available in this area yet. Please pay cash." });
+    }
+
     // Book-for-someone: validate + rate-limit BEFORE creating the ride.
     let recipientPhone: string | null = null;
     if (recipientPhoneRaw) {
@@ -187,19 +203,37 @@ rideLinkRouter.post("/api/ridelink/book", requireLinkAuth, async (req: any, res)
       }
     }
 
+    // Card: hold the fare before the ride exists; settlement captures it when the trip ends.
+    const rideId = randomUUID();
+    let hold: Awaited<ReturnType<typeof placeHold>> | null = null;
+    if (paymentMethod === "card") {
+      try {
+        hold = await placeHold({
+          userId: req.userId, purpose: "ride_hold", rideId, amountMinor: Math.round(choice.fare * 100),
+          currency: quote.currency, idempotencyKey: `travony-ride-hold:${rideId}`,
+          description: `Ride to ${dropoff.address.slice(0, 80)}`,
+        });
+      } catch (e: any) {
+        if (e instanceof CardError) return res.status(e.status).json({ code: e.code, message: e.message });
+        throw e;
+      }
+    }
+
     let result: brain.CreateBrainRideResult;
     try {
       result = await brain.createBrainRide({
+        presetRideId: rideId,
         userId: req.userId,
         pickup,
         dropoff,
         choice,
         quote,
-        paymentMethod: "cash",
+        paymentMethod,
         withShareToken: true,
         channel: "link",
       });
     } catch (error: any) {
+      if (hold) await releaseHold(hold, "booking_failed").catch(() => undefined);
       if (error instanceof brain.EngagedRideError) {
         return res.status(409).json({
           message: "You already have an active trip",
@@ -243,7 +277,22 @@ rideLinkRouter.post("/api/ridelink/book", requireLinkAuth, async (req: any, res)
       }
     }
 
+    // The booker's own copy, to the number they proved. SMS only: WhatsApp needs an approved sender.
+    let confirmationSent: boolean | null = null;
+    if (req.body?.confirmToMe === true) {
+      const me = await storage.getUser(req.userId).catch(() => null);
+      confirmationSent = false;
+      if (me?.phone && allowRecipientSend(req.userId)) {
+        const pay = paymentMethod === "card" ? "by card" : "in cash to the driver";
+        const text = `Travony: ride requested, waiting for a driver.\nFrom: ${pickup.address}\nTo: ${dropoff.address}\nFare: ${ride.currency} ${Number(ride.estimatedFare).toFixed(2)}, paid ${pay}.\nPickup code: ${ride.otp}\nTrack: ${publicTrackUrl(ride.shareToken)}`;
+        const { sendSmsMessage } = await import("./twilioService");
+        confirmationSent = (await sendSmsMessage(me.phone, text).catch(() => ({ success: false }))).success;
+      }
+    }
+
     res.json({
+      paymentMethod,
+      confirmationSent,
       rideId: ride.id,
       shareToken: ride.shareToken,
       trackingUrl: publicTrackUrl(ride.shareToken),

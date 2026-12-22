@@ -9,9 +9,11 @@ import { useAuth } from "@/hooks/useAuth";
 import { useLiteMode, litePollMs } from "@/hooks/useLiteMode";
 import { apiRequest } from "@/lib/query-client";
 import { formatMoney } from "@/lib/formatMoney";
+import { describeAddOns, type PriceAddOn } from "@/lib/addOns";
 import { CW1Button, CW1ActionStack, CW1DisclosureLink, CW1Pill } from "@/components/cw1/CW1";
 import { FEATURES } from "@/constants/features";
 import { useSavedCard, type SavedCardInfo } from "@/hooks/useSavedCard";
+import { UnpaidRideNotice } from "@/components/UnpaidRideNotice";
 import { SeatRelayCard, SeatTripCard, type SeatRelayCardData, type SeatTripCardData } from "@/components/assistant/SeatCards";
 import { MessagesCard, type MessagesCardData } from "@/components/assistant/MessagesCard";
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
@@ -43,6 +45,7 @@ export interface BookingCardData {
   distanceKm: number;
   durationMin: number;
   surgeMultiplier: number;
+  addOns?: PriceAddOn[];
   priceExplanation: string[];
   walletBalance: number;
   /** The rider's saved card, if any, and whether card payment can be offered for this quote. */
@@ -88,6 +91,8 @@ export interface AssistantCardHandlers {
    */
   claimBooking?: () => boolean;
   releaseBooking?: () => void;
+  /** The payment chip picked on a booking card, so a spoken "yes" pays the same way. */
+  onPaymentChosen?: (card: object, method: "cash" | "wallet" | "card") => void;
 }
 
 function CardShell({ children }: { children: React.ReactNode }) {
@@ -126,11 +131,15 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "wallet" | "card">("cash");
   const cardState = useSavedCard(!!card.cardAvailable);
   const savedCard = cardState.card ?? card.savedCard ?? null;
+  const choose = (method: "cash" | "wallet" | "card") => {
+    setPaymentMethod(method);
+    handlers.onPaymentChosen?.(card, method);
+  };
   const pickCard = async () => {
-    if (savedCard) return setPaymentMethod("card");
+    if (savedCard) return choose("card");
     // No card yet: Stripe's own page collects it, then the card is selected.
     const added = await cardState.addCard();
-    if (added) setPaymentMethod("card");
+    if (added) choose("card");
   };
   const [declined, setDeclined] = useState(false);
   const [bookedRideId, setBookedRideId] = useState<string | null>(null);
@@ -183,8 +192,10 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
           </ThemedText>
           <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>
             {card.distanceKm} km · ~{card.durationMin} min
-            {card.surgeMultiplier > 1.05 ? ` · ${card.surgeMultiplier}x demand` : ""}
           </ThemedText>
+          {card.addOns?.length ? (
+            <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>{describeAddOns(card.addOns)}</ThemedText>
+          ) : null}
           {card.licensedAndInsured ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 }}>
               <Ionicons name="shield-checkmark" size={13} color={theme.primary} />
@@ -234,7 +245,7 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
                   disabled={disabled}
                   accessibilityRole="button"
                   accessibilityState={{ selected, disabled }}
-                  onPress={() => (m === "card" ? pickCard() : setPaymentMethod(m))}
+                  onPress={() => (m === "card" ? pickCard() : choose(m))}
                   style={[
                     styles.paymentChip,
                     {
@@ -331,6 +342,7 @@ function LiveRideCard({ card }: { card: { type: "live_ride"; rideId: string; sta
   };
 
   return (
+    <View>
     <Pressable onPress={() => navigation.navigate("ActiveRide", { rideId: card.rideId })}>
       <CardShell>
         <View style={styles.bookingHeader}>
@@ -351,6 +363,8 @@ function LiveRideCard({ card }: { card: { type: "live_ride"; rideId: string; sta
         </View>
       </CardShell>
     </Pressable>
+    <UnpaidRideNotice rideId={card.rideId} enabled={status === "completed"} />
+    </View>
   );
 }
 

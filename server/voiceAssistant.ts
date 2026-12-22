@@ -111,10 +111,13 @@ function wantsCancelRide(text: string): boolean {
   return CANCEL_RIDE_PATTERNS.some((p) => p.test(text));
 }
 
-function spokenPaymentMethod(text: string): "cash" | "wallet" {
+/** Undefined when the rider named no method: the choice on the card then applies. */
+function spokenPaymentMethod(text: string): "cash" | "wallet" | "card" | undefined {
   const t = normalizeUtterance(text);
   if (/\bwallet\b|محفظة|بالمحفظة|wallet se|кошел/i.test(t)) return "wallet";
-  return "cash";
+  if (/\bcard\b|بطاقة|بالبطاقة|card se|карт/i.test(t)) return "card";
+  if (/\bcash\b|نقد|كاش|налич/i.test(t)) return "cash";
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------

@@ -28,9 +28,11 @@ import { ThemedText } from "@/components/ThemedText";
 import { Card } from "@/components/Card";
 import { FasterPickupBanner } from "@/components/FasterPickupBanner";
 import { useTheme } from "@/hooks/useTheme";
+import { useSavedCard } from "@/hooks/useSavedCard";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthGate } from "@/hooks/useAuthGate";
 import { apiRequest } from "@/lib/query-client";
+import { describeAddOns } from "@/lib/addOns";
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
 import {
@@ -440,6 +442,19 @@ export default function BookingBottomSheet({
   const [activeInput, setActiveInput] = useState<"pickup" | "dropoff" | null>(null);
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleType>(defaultVehicleTypes[0]);
   const [selectedPayment, setSelectedPayment] = useState(paymentMethods[0]);
+  const cardState = useSavedCard(!!user?.id);
+  // Card is offered only while the server says card payments work.
+  const paymentOptions = cardState.available
+    ? [
+        ...paymentMethods,
+        {
+          id: "card",
+          name: cardState.card ? cardState.card.label : cardState.adding ? "Opening…" : "Add card",
+          icon: "card-outline",
+          description: "Pay by card",
+        },
+      ]
+    : paymentMethods;
   const [isGettingLocation, setIsGettingLocation] = useState(false);
   const [selectedPmgthDriver, setSelectedPmgthDriver] = useState<PmgthDriver | null>(null);
   const [selectedPriority, setSelectedPriority] = useState<"fastest" | "cheapest" | "reliable">("reliable");
@@ -796,6 +811,8 @@ export default function BookingBottomSheet({
       console.log("Cash payment selected - rider will pay driver directly");
     } else if (selectedPayment.id === "usdt") {
       console.log("USDT payment selected - processed via NOWPayments");
+    } else if (selectedPayment.id === "card") {
+      // The server holds the fare on the saved card before it creates the ride.
     } else {
       showError("Payment Required", "Please select a valid payment method.");
       return;
@@ -1133,11 +1150,11 @@ export default function BookingBottomSheet({
         </View>
       ) : null}
 
-      {aiPricing?.surgeMultiplier > 1 ? (
+      {aiPricing?.addOns?.length ? (
         <View style={[styles.surgeBanner, { backgroundColor: theme.warning + "20" }]}>
           <Ionicons name="trending-up-outline" size={14} color={theme.warning} />
           <ThemedText style={[styles.surgeText, { color: theme.warning }]}>
-            {aiPricing.surgeMultiplier.toFixed(1)}x demand pricing (max {(aiPricing?.maxSurgeCap ?? regionConfig?.surgeCap ?? 1.5).toFixed(1)}x)
+            {describeAddOns(aiPricing.addOns)}
           </ThemedText>
         </View>
       ) : null}
@@ -1432,7 +1449,7 @@ export default function BookingBottomSheet({
 
       <ThemedText style={styles.sectionLabel}>Payment</ThemedText>
       <View style={styles.paymentRow}>
-        {paymentMethods.map((method) => {
+        {paymentOptions.map((method) => {
           const isWallet = method.id === "wallet";
           const fareAmount = effectiveFareValue;
           const walletInsufficient = isWallet && walletBalance < fareAmount;
@@ -1446,11 +1463,14 @@ export default function BookingBottomSheet({
                   borderColor: walletInsufficient ? Colors.amber : selectedPayment.id === method.id ? theme.primary : theme.border,
                 },
               ]}
-              onPress={() => {
+              accessibilityRole="button"
+              onPress={async () => {
                 if (isWallet && walletInsufficient) {
                   navigation.navigate("WalletTab");
                   return;
                 }
+                // No card yet: Stripe's own page collects it, then it is selected.
+                if (method.id === "card" && !cardState.card && !(await cardState.addCard())) return;
                 setSelectedPayment(method);
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               }}
@@ -1471,6 +1491,15 @@ export default function BookingBottomSheet({
           );
         })}
       </View>
+
+      {cardState.addError ? (
+        <ThemedText style={[styles.fareLockText, { color: theme.textSecondary }]}>{cardState.addError}</ThemedText>
+      ) : null}
+      {selectedPayment.id === "card" ? (
+        <ThemedText style={[styles.fareLockText, { color: theme.textSecondary }]}>
+          We hold the fare on your card now and take it when the ride ends.
+        </ThemedText>
+      ) : null}
 
       <View style={styles.tabButtons}>
         <Pressable style={[styles.backButton, { borderColor: theme.border }]} onPress={handlePrevTab}>
@@ -1899,10 +1928,14 @@ const styles = StyleSheet.create({
   },
   paymentRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: Spacing.sm,
   },
   paymentOption: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: "30%",
+    minHeight: 48,
+    paddingHorizontal: Spacing.sm,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

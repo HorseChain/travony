@@ -147,6 +147,7 @@ import { rides, payments, drivers, truthRides, truthScores, truthConsent, truthP
 import { networkStatsRouter } from "./networkStats";
 import { directMessagesRouter } from "./directMessages";
 import { cityCircleRouter } from "./cityCircle";
+import { liveDemoRouter } from "./liveDemo";
 import { socialRouter } from "./socialRoutes";
 import { matchRouter, startMatchAgent } from "./matchAgent";
 import { rewardsRouter, qualifyReferralsForRide } from "./rewardsRoutes";
@@ -586,6 +587,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             ? "SMS is not available in your region. Your code has been saved — please contact support@travony.app or message @TravonySupport on Telegram with your phone number to receive it."
             : "Verification code sent via SMS",
           channel: isGeoBlocked ? 'unavailable' : 'sms',
+          delivered: false,
         });
       }
 
@@ -2876,6 +2878,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         platformFee: pricing.platformFee,
         driverEarnings: pricing.driverEarnings,
         priceExplanation: pricing.priceExplanation,
+        addOns: pricing.addOns,
         currency: pricing.currency,
         regionCode: detectedRegionCode,
         aiPowered: true,
@@ -3373,6 +3376,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           pickupLng: ride.pickupLng,
           dropoffLat: ride.dropoffLat,
           dropoffLng: ride.dropoffLng,
+          // How the rider pays, so the driver knows whether to collect cash.
+          paymentMethod: ride.paymentMethod,
           // Safe Driver job: the driver goes to the rider and drives the
           // RIDER'S OWN car to the destination (no driver vehicle needed).
           isSafeDriver: !!(ride as any).isSafeDriver,
@@ -8617,6 +8622,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(networkStatsRouter);
   app.use(cityCircleRouter);
   app.use(directMessagesRouter);
+  app.use(liveDemoRouter);
   app.use(socialRouter);
   app.use(matchRouter);
   startMatchAgent();

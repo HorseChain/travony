@@ -1070,15 +1070,6 @@ export class DatabaseStorage implements IStorage {
     return method || undefined;
   }
 
-  async getActiveRidesCount(): Promise<number> {
-    const result = await db.select({ count: sql<number>`count(*)` })
-      .from(rides)
-      .where(
-        sql`${rides.status} IN ('pending', 'accepted', 'arriving', 'started', 'in_progress')`
-      );
-    return Number(result[0]?.count || 0);
-  }
-
   async getAvailableDriversCount(lat: number, lng: number, radius: number): Promise<number> {
     const availableDrivers = await this.getAvailableDrivers(lat, lng, radius);
     return availableDrivers.length;

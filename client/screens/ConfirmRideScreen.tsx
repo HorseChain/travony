@@ -21,6 +21,7 @@ import { Card } from "@/components/Card";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/query-client";
+import { describeAddOns } from "@/lib/addOns";
 import { Spacing, BorderRadius, Typography, Shadows, Colors } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
 import type { HomeStackParamList } from "@/navigation/HomeStackNavigator";
@@ -339,11 +340,11 @@ export default function ConfirmRideScreen() {
           </View>
         ) : (
           <>
-            {aiPricing?.surgeMultiplier > 1 ? (
+            {aiPricing?.addOns?.length ? (
               <View style={[styles.surgeBar, { backgroundColor: theme.warning + "20" }]}>
                 <Ionicons name="trending-up-outline" size={14} color={theme.warning} />
                 <ThemedText style={[styles.surgeText, { color: theme.warning }]}>
-                  {aiPricing.surgeMultiplier.toFixed(1)}x demand - Max 1.5x cap applied
+                  {describeAddOns(aiPricing.addOns)}
                 </ThemedText>
               </View>
             ) : null}
@@ -361,7 +362,7 @@ export default function ConfirmRideScreen() {
             </View>
             {aiPricing?.surgeMultiplier > 1 ? (
               <View style={styles.fareRow}>
-                <ThemedText style={[styles.fareLabel, { color: theme.warning }]}>Demand Adjustment</ThemedText>
+                <ThemedText style={[styles.fareLabel, { color: theme.warning }]}>Price add-ons</ThemedText>
                 <ThemedText style={[styles.fareValue, { color: theme.warning }]}>
                   +{currency} {aiPricing.surgeCharge?.toFixed(2) || "0.00"}
                 </ThemedText>

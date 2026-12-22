@@ -266,6 +266,7 @@
     <div class="hist" id="hist"></div>
     <div class="locbar" id="locBar" hidden></div>
     <nav class="links" aria-label="More">
+      <a href="/try">Check a trip</a>
       <a href="/live">Live</a>
       <a href="/drive">Drive with us</a>
       <button class="linkbtn" id="vtBtn" type="button">Verified trips</button>
@@ -635,7 +636,8 @@
     var pay = "cash", canWallet = c.walletBalance >= c.fare;
     var p = el("div", "pad");
     p.appendChild(el("div", "big", money(c.currency, c.fare)));
-    p.appendChild(el("div", "meta", c.distanceKm + " km · about " + c.durationMin + " min" + (c.surgeMultiplier > 1.05 ? " · " + c.surgeMultiplier + "x demand" : "")));
+    p.appendChild(el("div", "meta", c.distanceKm + " km · about " + c.durationMin + " min"));
+    if (c.addOns && c.addOns.length) p.appendChild(el("div", "meta", c.addOns.map(function (x) { return x.label + " " + (x.percent > 0 ? "+" : "") + x.percent + "%"; }).join(" · ")));
     if (c.licensedInsured) p.appendChild(el("div", "badge-li", "✓ Licensed & Insured Trip"));
     var r1 = el("div", "route"); r1.appendChild(el("i")); r1.appendChild(el("span", null, c.pickup.address)); p.appendChild(r1);
     (c.stops || []).forEach(function (st) { var rs = el("div", "route"); rs.appendChild(el("i")); rs.appendChild(el("span", null, "Stop: " + st.address)); p.appendChild(rs); });
@@ -677,7 +679,13 @@
     latestBooking = {
       ok: ok, no: no,
       confirm: function (pm) {
-        if (pm === "wallet" && canWallet) { pay = "wallet"; var all = seg.children; for (var i = 0; i < all.length; i++) all[i].setAttribute("aria-pressed", all[i].textContent === "Wallet" ? "true" : "false"); }
+        // A method said out loud replaces the chip; saying none keeps the chip.
+        if (pm === "card" && !c.cardAvailable) return toast("Card payment is not available here.");
+        var i = pm === "cash" ? 0 : pm === "wallet" && canWallet ? 1 : pm === "card" && c.cardAvailable ? 2 : -1;
+        if (i >= 0) {
+          seg.children[i].click();
+          if (pm === "card" && pay !== "card") return; // no card yet: the card page opens, nothing is booked
+        }
         ok.click();
       }
     };
@@ -766,6 +774,20 @@
     if (walletOk) { var w = el("button", "btn", "Pay from wallet"); w.type = "button"; w.onclick = function () { go(w, "wallet"); }; into.appendChild(w); }
     if (saved && cardInfo.available) { var cb = el("button", "btn", "Pay with card •••• " + saved.last4); cb.type = "button"; cb.onclick = function () { go(cb, "card"); }; into.appendChild(cb); }
   }
+  /* Card or wallet ride that has finished: show "Not paid yet" with pay buttons, never a false "Paid". */
+  function paymentLine(rideId, into, paidText) {
+    api("/api/rides/" + rideId + "/payment").then(function (p) {
+      if (p.status === "paid") { if (paidText) into.appendChild(el("div", "sub", paidText)); return; }
+      if (p.status === "processing") { into.appendChild(el("div", "sub", "Payment is being confirmed.")); return; }
+      if (p.status !== "unpaid") return;
+      into.appendChild(el("div", "sub", "Not paid yet: " + money(p.currency, p.amount)));
+      cardInfo.available = !!p.cardAvailable; if (p.savedCard) cardInfo.card = p.savedCard;
+      payUnpaidButtons(rideId, p.walletOk, p.savedCard, into, function () {
+        into.textContent = ""; into.appendChild(el("div", "sub", "Paid. Thank you.")); loadCurrent();
+      });
+      if (p.cardAvailable) { var other = el("button", "btn", p.savedCard ? "Use another card" : "Add a card"); other.type = "button"; other.onclick = function () { addCard(other); }; into.appendChild(other); }
+    }).catch(function () {});
+  }
   function seatTripBody(id, card) {
     var wrap = el("div", "pad"); var big = el("div", "big", "Loading your seat..."); var sub = el("div", "meta"); wrap.appendChild(big); wrap.appendChild(sub);
     var extra = el("div"); extra.style.cssText = "display:flex;flex-direction:column;gap:12px;margin-top:12px"; wrap.appendChild(extra);
@@ -831,6 +853,7 @@
         if (r.dropoffAddress) sub.textContent = "To " + r.dropoffAddress;
         if (r.status === "completed") { var f = r.actualFare || r.estimatedFare; if (f) sub.textContent += " · Fare " + money(r.currency, parseFloat(f)); }
         if (r.status === "completed" || r.status === "cancelled") stop = true;
+        if (r.status === "completed") { var due = el("div"); wrap.appendChild(due); paymentLine(id, due); }
       }).catch(function () {}).then(function () { if (!stop) setTimeout(tick, 8000); });
     }
     setTimeout(tick, 1500); return wrap;
@@ -864,7 +887,11 @@
     box.appendChild(el("div", "sub", "To " + r.dropoffAddress + stopsText(r)));
     if (r.driverName) box.appendChild(el("div", "sub", "Driver: " + r.driverName + (r.vehicle ? " · " + r.vehicle : "")));
     if (r.fare && (r.status === "completed" || live)) box.appendChild(el("div", "fare", (r.status === "completed" ? "" : "Est. ") + money(r.currency, parseFloat(r.fare))));
-    if (r.status === "completed" && r.paymentMethod) box.appendChild(el("div", "sub", (r.receipt && r.receipt.paidWith ? "Paid with " + r.receipt.paidWith : "Paid by " + r.paymentMethod)));
+    if (r.status === "completed" && r.paymentMethod) {
+      var paidText = r.receipt && r.receipt.paidWith ? "Paid with " + r.receipt.paidWith : "Paid by " + r.paymentMethod;
+      if (r.paymentMethod === "card" || r.paymentMethod === "wallet") { var pl = el("div"); box.appendChild(pl); paymentLine(r.id, pl, paidText); }
+      else box.appendChild(el("div", "sub", paidText));
+    }
     if (r.status === "completed" && r.receipt) receiptLines(r.receipt).forEach(function (t, i) { box.appendChild(el("div", i === 0 ? "sub done" : "sub", t)); });
     if (!live) { var d = el("button", null, "Dismiss"); d.type = "button"; d.onclick = function () { dismiss(r.id); renderCurrent(null); }; box.appendChild(d); }
     box.hidden = false;
@@ -958,7 +985,7 @@
   }
   function updateBookSub() {
     var sub = $("bookSub"); if (!sub) return;
-    var a = pickup && pickup.address && pickup.address !== "Current location" ? pickup.address.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}\s*/, "").split(",").slice(0, 2).join(",").trim() : "";
+    var a = pickup && pickup.address && pickup.address !== "Current location" ? pickup.address.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}[\s,-]*/, "").split(",").slice(0, 2).join(",").trim() : "";
     sub.textContent = a ? "From " + a : "Say or type where to. You see the price first.";
   }
   function renderDeck(d) {

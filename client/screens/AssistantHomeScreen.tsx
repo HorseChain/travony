@@ -160,6 +160,7 @@ export default function AssistantHomeScreen() {
   const bookingInFlightRef = useRef(false);
   const turnSeqRef = useRef(0);
   const lastBookingRef = useRef<{ msgId: string; card: BookingCardData } | null>(null);
+  const paymentChoiceRef = useRef(new WeakMap<object, "cash" | "wallet" | "card">());
 
   // On iOS the keyboard covers the tab bar, so the input bar's tab-bar margin
   // would otherwise float it above the keyboard by a tab bar's height.
@@ -373,6 +374,9 @@ export default function AssistantHomeScreen() {
     releaseBooking: () => {
       bookingInFlightRef.current = false;
     },
+    onPaymentChosen: (card: object, method: "cash" | "wallet" | "card") => {
+      paymentChoiceRef.current.set(card, method);
+    },
   };
 
   // ---- Chat history + drawer ------------------------------------------------
@@ -496,7 +500,9 @@ export default function AssistantHomeScreen() {
         lastBookingRef.current = null;
         voicePendingRef.current = null;
         const card = pendingBooking.card;
-        let paymentMethod: "cash" | "wallet" = action.paymentMethod === "wallet" ? "wallet" : "cash";
+        // What was said wins; otherwise the chip picked on the card.
+        let paymentMethod: "cash" | "wallet" | "card" =
+          action.paymentMethod ?? paymentChoiceRef.current.get(card) ?? "cash";
         if (paymentMethod === "wallet" && !(card.walletBalance >= card.fare)) paymentMethod = "cash";
         try {
           const ride = await apiRequest("/api/rides", {
@@ -796,7 +802,7 @@ export default function AssistantHomeScreen() {
                 data={cityCircle}
                 bookSubtitle={
                   pickupAddress
-                    ? `From ${pickupAddress.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}\s*/, "").split(",").slice(0, 2).join(",").trim()}`
+                    ? `From ${pickupAddress.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}[\s,-]*/, "").split(",").slice(0, 2).join(",").trim()}`
                     : "Say or type where to. You see the price first."
                 }
                 voiceReady={voice.supported}

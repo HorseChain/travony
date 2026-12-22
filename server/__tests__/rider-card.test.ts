@@ -10,13 +10,14 @@ import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
-import { users, drivers, vehicles, rides, rideSettlements, ledgerEntries, payments, walletTransactions, platformLedger, cardPayments, notifications } from "@shared/schema";
+import express from "express";
+import { users, drivers, vehicles, rides, rideSettlements, ledgerEntries, payments, walletTransactions, platformLedger, cardPayments, notifications, sessions } from "@shared/schema";
 import { settleRide, initSettlement, setSettlementHooks } from "../settlement";
 import { initPqc } from "../pqcSigner";
 import {
   setRiderStripeForTests, placeHold, releaseRideHolds, releaseStaleHolds, chargeNow, creditTopupIfPaid, handleRiderStripeEvent, CardError, moveRideHolds,
 } from "../riderCard";
-import { payUnpaidRide } from "../riderCardRoutes";
+import { payUnpaidRide, riderCardRouter } from "../riderCardRoutes";
 import { payTip, TipError } from "../tips";
 
 // ---------------------------------------------------------------------------
@@ -135,6 +136,7 @@ after(async () => {
     await db.delete(drivers).where(inArray(drivers.id, created.drivers));
   }
   if (created.users.length) {
+    await db.delete(sessions).where(inArray(sessions.userId, created.users));
     await db.delete(notifications).where(inArray(notifications.userId, created.users));
     await db.delete(users).where(inArray(users.id, created.users));
   }
@@ -206,6 +208,39 @@ test("declined capture leaves the ride unpaid; rider then pays by wallet", async
   assert.equal(rows.length, 1, "the unpaid row became the paid row");
   assert.equal(rows[0].status, "completed");
   await assert.rejects(payUnpaidRide(rider.id, ride.id, "wallet"), (e: any) => e instanceof CardError && e.code === "already_paid");
+});
+
+test("payment status: rider and driver see unpaid then paid; strangers see nothing", async () => {
+  const { ride, rider, driver } = await mkRide({ fare: "25.00", wallet: "100.00" });
+  await holdFor(ride.id, rider.id, 2500);
+  fake.failCapture = true;
+  await settleRide(ride.id, { source: "test", runHooks: false });
+  fake.failCapture = false;
+
+  const stranger = await mkUser("stranger", "0.00", false);
+  const app = express();
+  app.use(riderCardRouter);
+  const server = app.listen(0);
+  try {
+    const ask = async (userId: string) => {
+      const token = `${tag}-${userId}-${Math.random()}`;
+      await db.insert(sessions).values({ token, userId, role: "customer", expiresAt: new Date(Date.now() + 60_000) });
+      const res = await fetch(`http://127.0.0.1:${(server.address() as any).port}/api/rides/${ride.id}/payment`, { headers: { Authorization: `Bearer ${token}` } });
+      return { code: res.status, body: (await res.json()) as any };
+    };
+    const forRider = await ask(rider.id);
+    assert.equal(forRider.body.status, "unpaid");
+    assert.equal(forRider.body.amount, 25);
+    assert.equal(forRider.body.walletOk, true);
+    const forDriver = await ask(driver.userId);
+    assert.equal(forDriver.body.status, "unpaid");
+    assert.equal(forDriver.body.savedCard, undefined, "the driver never sees the rider's card or wallet");
+    assert.equal((await ask(stranger.id)).code, 404);
+    await payUnpaidRide(rider.id, ride.id, "wallet");
+    assert.equal((await ask(rider.id)).body.status, "paid");
+  } finally {
+    server.close();
+  }
 });
 
 test("final fare above the hold is never captured; paying with another card works", async () => {

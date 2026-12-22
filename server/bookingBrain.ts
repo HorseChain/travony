@@ -528,7 +528,7 @@ export interface CreateBrainRideInput {
   /** Chosen estimate (from getQuote) — its fare is the engine-computed one. */
   choice: FareEstimate;
   quote: Pick<RideQuote, "regionCode" | "currency" | "feePercent" | "distanceKm" | "durationMin">;
-  paymentMethod?: "cash" | "usdt";
+  paymentMethod?: "cash" | "usdt" | "card";
   /** Generate a public shareToken for the ride (link-channel tracking pages). */
   withShareToken?: boolean;
   channel: "telegram" | "whatsapp" | "link" | "agent" | "federation";

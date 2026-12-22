@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Check your trip on Travony | real price, real drivers</title>
+<meta name="description" content="Enter your own trip and watch Travony check the price, the drivers online right now and shared cars. No sample data.">
+<meta property="og:title" content="Check your trip on Travony">
+<meta property="og:description" content="Your own trip, checked live. If nothing is there, the page says so.">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/ds/tokens.css">
+<link rel="stylesheet" href="/ds/components.css">
+<link rel="stylesheet" href="/ds/app.css">
+</head>
+<body class="tp tp-app">
+<main class="tp-wrap">
+  <header class="tp-top">
+    <a class="tp-brand" href="/"><img src="/icons/icon-192.png" alt="">Travony</a>
+    <a class="tp-round" href="/ledger" aria-label="Public ride record"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/></svg></a>
+  </header>
+
+  <div id="booked" hidden></div>
+
+  <form id="trip" class="tp-hero" novalidate>
+    <img class="tp-hero__art" id="heroArt" src="/ds/img/car.webp" alt="">
+    <h1 class="tp-hero__title" id="heroTitle">Where to?</h1>
+    <div id="driverCount" hidden>
+      <p class="tp-count" id="count">–</p>
+      <p class="tp-small" id="countNote" aria-live="polite">Finding where you are</p>
+    </div>
+    <button type="button" class="tp-pill" id="fromPill" aria-expanded="false" aria-controls="fromBox"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg><span id="fromText">Set your pickup</span></button>
+    <div id="fromBox" hidden>
+      <div class="tp-ask">
+        <label class="tp-field"><span id="fromLabel">Pickup</span>
+          <input class="tp-input" id="from" maxlength="100" autocomplete="off" placeholder="Building, street or area" enterkeyhint="search">
+        </label>
+        <button type="button" class="tp-round" id="here" aria-label="Use where I am"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+        <button type="button" class="tp-round tp-round--fill" id="fromGo" aria-label="Find this pickup">→</button>
+      </div>
+      <ul class="tp-options" id="fromOpts" aria-label="Pick your pickup" hidden></ul>
+    </div>
+    <div id="toBlock">
+      <div class="tp-ask">
+        <label class="tp-field"><span>Destination</span>
+          <input class="tp-input" id="to" maxlength="100" autocomplete="off" placeholder="Mall, airport or street" enterkeyhint="go">
+        </label>
+        <button class="tp-round tp-round--fill" id="go" type="submit" aria-label="Check this trip">→</button>
+      </div>
+      <ul class="tp-options" id="toOpts" aria-label="Pick your destination" hidden></ul>
+    </div>
+    <p class="tp-small" id="msg" role="alert" hidden></p>
+    <div class="tp-stats" id="rideStats">
+      <div><span>Driver receives</span><b>90% of the fare</b></div>
+      <a href="/ledger"><span>Completed rides</span><b>Public record ↗</b></a>
+    </div>
+    <div class="tp-stats" id="driveStats" hidden>
+      <div><span>Requests near you, 7 days</span><b id="weekCount">–</b></div>
+      <div><span>You receive</span><b>90% and all tips</b></div>
+    </div>
+  </form>
+
+  <section id="famous" hidden>
+    <h2 class="tp-section" id="famousTitle"></h2>
+    <div class="tp-bento" id="famousTop"></div>
+    <ul class="tp-list" id="famousList"></ul>
+  </section>
+
+  <section id="drive" hidden>
+    <ul class="tp-list" id="riders"></ul>
+    <details class="tp-fold">
+      <summary>What is true, and what is not yet</summary>
+      <ul class="tp-facts">
+        <li>You receive 90% of each fare and all of each tip.</li>
+        <li>Completed rides go into a signed public record. <a class="tp-link" href="/ledger">Open the record</a></li>
+      </ul>
+      <ul class="tp-facts tp-facts--not">
+        <li>We cannot promise how many rides you will get.</li>
+        <li>The distance and time in the fare are estimates from a straight line, not the road route or the real driving time.</li>
+      </ul>
+    </details>
+    <a class="tp-btn" href="/drive">New driver? Sign up</a>
+  </section>
+</main>
+
+<nav class="tp-dock" aria-label="Main">
+  <a href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Home</a>
+  <button type="button" id="tabRide" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17h14M4 17v-5l2-5h12l2 5v5M6 17v2M18 17v2M4 12h16"/></svg>Ride</button>
+  <button type="button" class="tp-dock__add" id="newTrip" aria-label="New trip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button type="button" id="tabDrive"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M3 11l6.500 1M21 11l-6.500 1M12 14.500V21"/></svg>Drive</button>
+  <a href="/ledger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Record</a>
+</nav>
+
+<div class="tp-sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" tabindex="-1" hidden>
+  <div class="tp-sheet__inner">
+    <div class="tp-sheet__bar">
+      <button type="button" class="tp-round" id="back" aria-label="Back">‹</button>
+      <h2 id="sheetTitle">Your trip</h2>
+    </div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<script src="/try/confirm.js"></script>
+<script src="/try/app.js"></script>
+</body>
+</html>

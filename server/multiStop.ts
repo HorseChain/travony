@@ -65,6 +65,7 @@ export interface RoutePrice {
   distanceCharge: number;
   timeCharge: number;
   priceExplanation: string[];
+  addOns: { label: string; percent: number }[];
 }
 
 /** Price pickup -> ...stops -> dropoff. `points` has at least two entries. */
@@ -83,6 +84,7 @@ export async function priceRoute(
   let surge = 1;
   let currency = "AED";
   const explanation: string[] = [];
+  const addOns = new Map<string, number>();
 
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
@@ -105,6 +107,7 @@ export async function priceRoute(
     }
     distanceCharge += leg.distanceCharge;
     timeCharge += leg.timeCharge;
+    for (const x of leg.addOns) addOns.set(x.label, x.percent);
     explanation.push(`Leg ${i + 1}: ${a.address.split(",")[0]} to ${b.address.split(",")[0]}`);
   }
 
@@ -123,6 +126,7 @@ export async function priceRoute(
     distanceCharge: Math.round(distanceCharge * 100) / 100,
     timeCharge: Math.round(timeCharge * 100) / 100,
     priceExplanation: explanation,
+    addOns: [...addOns].map(([label, percent]) => ({ label, percent })),
   };
 }
 

@@ -22,6 +22,7 @@ import { ThemedView } from "@/components/ThemedView";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useTheme } from "@/hooks/useTheme";
 import { useSavedCard } from "@/hooks/useSavedCard";
+import { UnpaidRideNotice } from "@/components/UnpaidRideNotice";
 import { apiRequest } from "@/lib/query-client";
 import { Colors, Spacing, BorderRadius, Typography } from "@/constants/theme";
 import type { HomeStackParamList } from "@/navigation/HomeStackNavigator";
@@ -310,6 +311,8 @@ export default function RatingScreen() {
             How was your experience with {driverName}?
           </ThemedText>
         </View>
+
+        <UnpaidRideNotice rideId={rideId} />
 
         <SafetyReportCard rideId={rideId} />
 

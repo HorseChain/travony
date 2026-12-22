@@ -49,6 +49,7 @@ interface RideRequest {
   customerName: string;
   customerRating?: number;
   customerTotalRides?: number;
+  paymentMethod?: string | null;
   pickupLat?: string;
   pickupLng?: string;
   dropoffLat?: string;
@@ -1538,6 +1539,18 @@ export default function DriverHomeScreen() {
             <View style={styles.requestTitleRow}>
               <ThemedText style={styles.requestTitle}>New Route Request</ThemedText>
               <View style={styles.badgeRow}>
+                {incomingRequest.paymentMethod ? (
+                  <View style={[styles.evBadge, { backgroundColor: theme.warning + "20" }]}>
+                    <Ionicons
+                      name={incomingRequest.paymentMethod === "cash" ? "cash-outline" : incomingRequest.paymentMethod === "card" ? "card-outline" : "wallet-outline"}
+                      size={12}
+                      color={theme.warning}
+                    />
+                    <ThemedText style={[styles.evBadgeText, { color: theme.warning }]}>
+                      {incomingRequest.paymentMethod === "cash" ? "Cash: collect from rider" : incomingRequest.paymentMethod === "card" ? "Card: no cash" : "Wallet: no cash"}
+                    </ThemedText>
+                  </View>
+                ) : null}
                 {incomingRequest.isPmgthRide ? (
                   <View style={[styles.pmgthBadge, { backgroundColor: Colors.travonyGreen + "20" }]}>
                     <Ionicons name="home" size={12} color={Colors.travonyGreen} />

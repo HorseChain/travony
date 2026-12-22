@@ -195,6 +195,8 @@ export default function DriverActiveRideScreen() {
   const [offlineStatus, setOfflineStatus] = useState<string | null>(null);
   const [showEarningsFlash, setShowEarningsFlash] = useState(false);
   const [postRideFare, setPostRideFare] = useState("");
+  // Card and wallet rides: the driver is credited only once the rider's money arrives.
+  const [postRideUnpaid, setPostRideUnpaid] = useState(false);
   const [todayTotal, setTodayTotal] = useState("");
   const [rideTruthScore, setRideTruthScore] = useState<number | null>(null);
   const earningsOpacity = useSharedValue(0);
@@ -285,6 +287,14 @@ export default function DriverActiveRideScreen() {
         }
         const fare = data.actualFare || data.estimatedFare || "0.00";
         setPostRideFare(fare);
+        let unpaid = false;
+        if (data.paymentMethod === "card" || data.paymentMethod === "wallet") {
+          try {
+            const payment = await apiRequest(`/api/rides/${validRideId}/payment`);
+            unpaid = payment?.status === "unpaid" || payment?.status === "processing";
+          } catch {}
+        }
+        setPostRideUnpaid(unpaid);
         try {
           const earnings = await apiRequest("/api/drivers/earnings");
           setTodayTotal(earnings?.totalEarnings ?? "0.00");
@@ -304,7 +314,7 @@ export default function DriverActiveRideScreen() {
             setShowEarningsFlash(false);
             navigation.goBack();
           }, 450);
-        }, 2500);
+        }, unpaid ? 5000 : 2500);
       }
     },
     onError: (error: any) => {
@@ -718,6 +728,11 @@ export default function DriverActiveRideScreen() {
                     <Ionicons name="cash-outline" size={12} color={theme.warning} />
                     <ThemedText style={{ ...Typography.smallBold, color: theme.warning }}>Cash</ThemedText>
                   </View>
+                ) : ride.paymentMethod === "wallet" ? (
+                  <View style={[styles.paymentBadge, { backgroundColor: theme.blockchain + "20" }]}>
+                    <Ionicons name="wallet-outline" size={12} color={theme.blockchain} />
+                    <ThemedText style={{ ...Typography.smallBold, color: theme.blockchain }}>Wallet</ThemedText>
+                  </View>
                 ) : ride.paymentMethod === "card" ? (
                   <View style={[styles.paymentBadge, { backgroundColor: theme.blockchain + "20" }]}>
                     <Ionicons name="card-outline" size={12} color={theme.blockchain} />
@@ -817,7 +832,12 @@ export default function DriverActiveRideScreen() {
       {showEarningsFlash ? (
         <Animated.View style={[styles.earningsFlash, earningsFlashStyle]}>
           <View style={[styles.earningsFlashCard, { backgroundColor: Colors.travonyGreen }]}>
-            <ThemedText style={styles.earningsFlashFare}>{rideCurrency} {postRideFare} earned</ThemedText>
+            <ThemedText style={styles.earningsFlashFare}>
+              {rideCurrency} {postRideFare} {postRideUnpaid ? "not paid yet" : "earned"}
+            </ThemedText>
+            {postRideUnpaid ? (
+              <ThemedText style={styles.earningsFlashScore}>You are paid when the rider pays. Do not collect cash.</ThemedText>
+            ) : null}
             {todayTotal ? (
               <ThemedText style={styles.earningsFlashTotal}>Today: {rideCurrency} {todayTotal}</ThemedText>
             ) : null}
