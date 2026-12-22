@@ -13,7 +13,7 @@ test("the service worker never serves API or write requests from cache", () => {
   };
   const script = readFileSync("server/public/sw.js", "utf8");
   runInNewContext(script, { self, URL });
-  assert.match(script, /CACHE_NAME\s*=\s*['"]travony-v3['"]/);
+  assert.match(script, /CACHE_NAME\s*=\s*['"]travony-v4['"]/);
 
   for (const [url, method] of [
     ["https://example.test/api/auth/me", "GET"],

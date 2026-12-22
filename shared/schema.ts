@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, integer, bigint, decimal, boolean, timestamp, pgEnum, primaryKey, unique, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
+import { doublePrecision, pgTable, text, varchar, integer, bigint, decimal, boolean, timestamp, pgEnum, primaryKey, unique, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -3441,3 +3441,69 @@ export const cardPayments = pgTable("card_payments", {
   index("card_payments_user_idx").on(t.userId, t.purpose),
 ]);
 export type CardPayment = typeof cardPayments.$inferSelect;
+
+/* ---------- Tap to Verify: signed movement checks (server/tapVerify.ts) ---------- */
+export const verifySessions = pgTable("verify_sessions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"), // cleared when the account is deleted
+  role: text("role").notNull(), // rider | driver
+  rideId: varchar("ride_id"),
+  publicKey: jsonb("public_key").notNull(), // ephemeral ECDSA P-256 public key (JWK)
+  publicId: text("public_id").notNull(), // random name used on the public map and record
+  status: text("status").notNull().default("active"), // active | completed
+  lastSeq: integer("last_seq").notNull().default(0),
+  lastHash: text("last_hash").notNull(),
+  lastLat: doublePrecision("last_lat"),
+  lastLng: doublePrecision("last_lng"),
+  prevLat: doublePrecision("prev_lat"),
+  prevLng: doublePrecision("prev_lng"),
+  lastAccuracyM: doublePrecision("last_accuracy_m"),
+  lastCapturedAt: timestamp("last_captured_at"),
+  lastReceivedAt: timestamp("last_received_at"),
+  lastVerified: boolean("last_verified"),
+  verifiedCount: integer("verified_count").notNull().default(0),
+  unverifiedCount: integer("unverified_count").notNull().default(0),
+  startedAt: timestamp("started_at").notNull(),
+  endedAt: timestamp("ended_at"),
+}, (t) => [
+  index("verify_sessions_status_idx").on(t.status, t.lastReceivedAt),
+  index("verify_sessions_user_idx").on(t.userId),
+]);
+
+export const verifyPulses = pgTable("verify_pulses", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sessionId: varchar("session_id").notNull().references(() => verifySessions.id, { onDelete: "cascade" }),
+  seq: integer("seq").notNull(),
+  capturedAt: timestamp("captured_at").notNull(),
+  receivedAt: timestamp("received_at").notNull(),
+  lat: doublePrecision("lat").notNull(),
+  lng: doublePrecision("lng").notNull(),
+  speedKmh: doublePrecision("speed_kmh"),
+  heading: doublePrecision("heading"),
+  accuracyM: doublePrecision("accuracy_m"),
+  accelVariance: doublePrecision("accel_variance"),
+  latencyMs: integer("latency_ms"),
+  payload: text("payload").notNull(), // the exact text the phone signed
+  signature: text("signature").notNull(),
+  hash: text("hash").notNull(),
+  verified: boolean("verified").notNull(),
+  reasons: jsonb("reasons").notNull(),
+  late: boolean("late").notNull().default(false), // saved offline and sent later
+}, (t) => [uniqueIndex("verify_pulses_session_seq_idx").on(t.sessionId, t.seq)]);
+
+export const verifyReceipts = pgTable("verify_receipts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sessionId: varchar("session_id").notNull().unique(),
+  publicId: text("public_id").notNull(),
+  role: text("role").notNull(),
+  rideCompleted: boolean("ride_completed").notNull(),
+  merkleRoot: text("merkle_root").notNull(),
+  leaves: jsonb("leaves").notNull(), // pulse hashes only, never locations
+  pulseCount: integer("pulse_count").notNull(),
+  verifiedCount: integer("verified_count").notNull(),
+  startedAt: timestamp("started_at").notNull(), // rounded to 10 minutes
+  endedAt: timestamp("ended_at").notNull(), // rounded to 10 minutes
+  signingKeyId: text("signing_key_id").notNull(),
+  signature: text("signature").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("verify_receipts_created_idx").on(t.createdAt)]);

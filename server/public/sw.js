@@ -25,7 +25,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // The Tap to Verify scripts are network-first too, so an update is never stuck behind the cache.
   const isNavigation = event.request.mode === 'navigate' ||
+    url.pathname.startsWith('/tap-verify/') ||
     (event.request.headers.get('accept') || '').includes('text/html');
 
   if (isNavigation) {

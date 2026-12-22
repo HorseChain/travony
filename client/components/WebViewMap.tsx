@@ -5,6 +5,7 @@ import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
 import { Typography, Colors, Spacing } from "@/constants/theme";
 import type { DimensionValue } from "react-native";
+import { MAP_ATTRIBUTION, MAP_LIBS, mapStyle } from "../../shared/mapStyle";
 
 interface MapLocation {
   lat: number;
@@ -32,47 +33,49 @@ interface WebViewMapProps {
 
 const TRAVONY_GREEN = Colors.travonyGreen;
 const DROPOFF_DARK = Colors.mapDarkMarker;
-const ROUTE_BLUE = Colors.reactionLike;
-const ROUTE_SHADOW = Colors.mapRoadStroke;
+const ROUTE_EDGE = "#00823A";
 const MARKER_WHITE = Colors.light.textOnPrimary;
 
 function generateMapHTML(isDark: boolean): string {
-  const tileUrl = isDark
-    ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-    : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
-
   return `<!DOCTYPE html>
 <html><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="${MAP_LIBS.css}" />
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 html,body,#map{width:100%;height:100%;overflow:hidden}
-.leaflet-control-attribution{display:none!important}
+.leaflet-control-attribution{font:9px sans-serif!important;background:transparent!important;color:#8b929c!important;padding:0 4px!important}
+.leaflet-container{background:${isDark ? "#1d2127" : "#f3f4f6"}}
 .leaflet-control-zoom{display:none!important}
 .pickup-marker{width:24px;height:24px;border-radius:50%;background:${MARKER_WHITE};border:3px solid ${TRAVONY_GREEN};display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.3)}
 .pickup-dot{width:10px;height:10px;border-radius:50%;background:${TRAVONY_GREEN}}
 .pickup-pulse{position:absolute;width:24px;height:24px;border-radius:50%;background:${TRAVONY_GREEN};opacity:0.4;animation:pulse 2s infinite}
 @keyframes pulse{0%{transform:scale(1);opacity:0.4}100%{transform:scale(2.5);opacity:0}}
-.dropoff-marker{width:28px;height:28px;border-radius:6px;background:${DROPOFF_DARK};display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.3)}
+.dropoff-marker{width:28px;height:28px;border-radius:6px;border:2px solid ${MARKER_WHITE};background:${DROPOFF_DARK};display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.3)}
 .dropoff-inner{width:10px;height:10px;background:${MARKER_WHITE}}
 .dropoff-pin{width:4px;height:10px;background:${DROPOFF_DARK};margin:-2px auto 0}
-.driver-marker{width:40px;height:40px;border-radius:50%;background:${TRAVONY_GREEN};border:3px solid ${MARKER_WHITE};display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.4);position:relative}
-.driver-marker svg{fill:${MARKER_WHITE};width:20px;height:20px}
-.driver-pulse{position:absolute;width:40px;height:40px;border-radius:50%;background:${TRAVONY_GREEN};opacity:0.3;animation:pulse 1.5s infinite}
+.driver-car{width:30px;height:52px;filter:drop-shadow(0 3px 4px rgba(0,0,0,0.35))}
 </style>
 </head><body>
 <div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="${MAP_LIBS.gl}"></script>
+<script src="${MAP_LIBS.leaflet}"></script>
 <script>
 var map,pickupMarker,dropoffMarker,driverMarker,routeLine;
 var mapReady=false;
 
 function init(){
   try{
-    map=L.map('map',{zoomControl:false,attributionControl:false}).setView([25.2048,55.2708],14);
-    L.tileLayer('${tileUrl}',{maxZoom:19,subdomains:'abcd'}).addTo(map);
+    map=L.map('map',{zoomControl:false,maxZoom:19}).setView([25.2048,55.2708],14);
+    map.attributionControl.setPrefix(false);
+    map.attributionControl.addAttribution('${MAP_ATTRIBUTION}');
+    try{
+      maplibregl.setRTLTextPlugin('${MAP_LIBS.rtl}',true);
+      L.maplibreGL({style:${JSON.stringify(mapStyle(isDark))}}).addTo(map);
+    }catch(e){sendMsg({type:'error',message:e.message})}
     map.on('moveend',function(){var c=map.getCenter();sendMsg({type:'center',lat:c.lat,lng:c.lng});});
     mapReady=true;
     sendMsg({type:'ready'});
@@ -101,10 +104,11 @@ function makeDropoffIcon(){
   });
 }
 
+// A car seen from above, turned to the way it is heading.
 function makeDriverIcon(heading){
   return L.divIcon({
     className:'',
-    html:'<div style="position:relative;display:flex;align-items:center;justify-content:center;width:56px;height:56px"><div class="driver-pulse"></div><div class="driver-marker" style="transform:rotate('+(heading||0)+'deg)"><svg viewBox="0 0 24 24"><path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z"/></svg></div></div>',
+    html:'<div style="display:flex;align-items:center;justify-content:center;width:56px;height:56px;transform:rotate('+(Number(heading)||0)+'deg)"><svg class="driver-car" viewBox="0 0 30 52"><rect x="0" y="14" width="4" height="6" rx="2" fill="#1f2937"/><rect x="26" y="14" width="4" height="6" rx="2" fill="#1f2937"/><rect x="3" y="2" width="24" height="48" rx="9" fill="#ffffff" stroke="${TRAVONY_GREEN}" stroke-width="2"/><path d="M6 17q9-5 18 0l-2 7H8z" fill="#334155"/><rect x="8" y="25" width="14" height="12" rx="2" fill="${TRAVONY_GREEN}"/><path d="M8 38h14l2 6q-9 3-18 0z" fill="#334155"/></svg></div>',
     iconSize:[56,56],iconAnchor:[28,28]
   });
 }
@@ -135,8 +139,10 @@ function handleMessage(e){
     else if(d.type==='setRoute'){
       if(routeLine)map.removeLayer(routeLine);
       if(d.coords&&d.coords.length>1){
-        var shadowLine=L.polyline(d.coords,{color:'${ROUTE_SHADOW}',weight:6,opacity:1,lineCap:'round',lineJoin:'round'}).addTo(map);
-        routeLine=L.layerGroup([shadowLine,L.polyline(d.coords,{color:'${ROUTE_BLUE}',weight:4,opacity:1,lineCap:'round',lineJoin:'round'})]).addTo(map);
+        routeLine=L.layerGroup([
+          L.polyline(d.coords,{color:'${ROUTE_EDGE}',weight:8,opacity:1,lineCap:'round',lineJoin:'round'}),
+          L.polyline(d.coords,{color:'${TRAVONY_GREEN}',weight:5,opacity:1,lineCap:'round',lineJoin:'round'})
+        ]).addTo(map);
       }
     }
     else if(d.type==='fitBounds'){
@@ -307,7 +313,8 @@ export default function WebViewMap({
     <View style={[styles.container, { height }]}>
       <WebView
         ref={webViewRef}
-        source={{ html: htmlContent }}
+        // A real https origin, so the map's background worker is allowed to run.
+        source={{ html: htmlContent, baseUrl: "https://noderoad.net/" }}
         style={styles.webview}
         onMessage={handleMessage}
         onError={() => setHasError(true)}

@@ -20,6 +20,7 @@ import StreamHighlightsScreen from "@/screens/StreamHighlightsScreen";
 import ClipPlayerScreen from "@/screens/ClipPlayerScreen";
 import CarChatScreen from "@/screens/CarChatScreen";
 import TravonyTVScreen from "@/screens/TravonyTVScreen";
+import TapVerifyScreen from "@/screens/TapVerifyScreen";
 import { useScreenOptions } from "@/hooks/useScreenOptions";
 
 export type HomeStackParamList = {
@@ -91,6 +92,7 @@ export type HomeStackParamList = {
   ClipPlayer: { clipId?: string; feedPostId?: string; title?: string; previewToken?: string };
   // Travony TV — full-screen WebView channel of live rides
   TravonyTV: undefined;
+  TapVerify: undefined;
 };
 
 const Stack = createNativeStackNavigator<HomeStackParamList>();
@@ -211,6 +213,11 @@ export default function HomeStackNavigator() {
         name="TravonyTV"
         component={TravonyTVScreen}
         options={{ headerShown: false, presentation: "modal" }}
+      />
+      <Stack.Screen
+        name="TapVerify"
+        component={TapVerifyScreen}
+        options={{ headerShown: false }}
       />
     </Stack.Navigator>
   );

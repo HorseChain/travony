@@ -34,6 +34,7 @@ import * as brain from "./bookingBrain";
 import { randomUUID } from "crypto";
 import { publicTrackUrl } from "./trackLinks";
 import { placeHold, releaseHold, cardCurrencyOk, CardError } from "./riderCard";
+import { MAP_ATTRIBUTION, MAP_LIBS, mapStyle } from "@shared/mapStyle";
 
 export const rideLinkRouter = Router();
 
@@ -837,23 +838,28 @@ function pollTrack(){
 }
 function loadLeaflet(){
   if(S.leafletTried)return;S.leafletTried=true;
-  var css=document.createElement("link");css.rel="stylesheet";css.href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";document.head.appendChild(css);
-  var js=document.createElement("script");js.src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
-  js.onload=function(){/* map initializes on next poll */};
-  js.onerror=function(){$("map").style.display="none"};
-  document.head.appendChild(js);
+  ["https://unpkg.com/leaflet@1.9.4/dist/leaflet.css","${MAP_LIBS.css}"].forEach(function(h){var c=document.createElement("link");c.rel="stylesheet";c.href=h;document.head.appendChild(c)});
+  var srcs=["https://unpkg.com/leaflet@1.9.4/dist/leaflet.js","${MAP_LIBS.gl}","${MAP_LIBS.leaflet}"];
+  (function next(i){
+    if(i>=srcs.length){S.mapLibs=true;return} /* map draws on the next poll */
+    var js=document.createElement("script");js.src=srcs[i];
+    js.onload=function(){next(i+1)};
+    js.onerror=function(){$("map").style.display="none"};
+    document.head.appendChild(js);
+  })(0);
 }
 function updateMap(d){
-  if(!window.L||!d.pickupLat)return;
+  if(!S.mapLibs||!d.pickupLat)return;
   if(!S.map){
-    S.map=L.map("map",{zoomControl:false,attributionControl:false}).setView([d.pickupLat,d.pickupLng],13);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",{maxZoom:19}).addTo(S.map);
-    S.mPick=L.circleMarker([d.pickupLat,d.pickupLng],{radius:7,color:"#ffb020",fillColor:"#ffb020",fillOpacity:1}).addTo(S.map);
-    S.mDrop=L.circleMarker([d.dropoffLat,d.dropoffLng],{radius:7,color:"#37d67a",fillColor:"#37d67a",fillOpacity:1}).addTo(S.map);
+    S.map=L.map("map",{zoomControl:false,maxZoom:19}).setView([d.pickupLat,d.pickupLng],13);
+    S.map.attributionControl.setPrefix(false);S.map.attributionControl.addAttribution("${MAP_ATTRIBUTION}");
+    try{maplibregl.setRTLTextPlugin("${MAP_LIBS.rtl}",true);L.maplibreGL({style:${JSON.stringify(mapStyle(false))}}).addTo(S.map)}catch(e){}
+    S.mPick=L.circleMarker([d.pickupLat,d.pickupLng],{radius:8,color:"#00b14f",weight:4,fillColor:"#fff",fillOpacity:1}).addTo(S.map);
+    S.mDrop=L.circleMarker([d.dropoffLat,d.dropoffLng],{radius:8,color:"#111827",weight:4,fillColor:"#fff",fillOpacity:1}).addTo(S.map);
     S.map.fitBounds([[d.pickupLat,d.pickupLng],[d.dropoffLat,d.dropoffLng]],{padding:[30,30]});
   }
   if(d.driver&&d.driver.lat){
-    if(!S.mDriver){S.mDriver=L.circleMarker([d.driver.lat,d.driver.lng],{radius:9,color:"#fff",weight:2,fillColor:"#e91916",fillOpacity:1}).addTo(S.map)}
+    if(!S.mDriver){S.mDriver=L.circleMarker([d.driver.lat,d.driver.lng],{radius:10,color:"#fff",weight:3,fillColor:"#00b14f",fillOpacity:1}).addTo(S.map)}
     else{S.mDriver.setLatLng([d.driver.lat,d.driver.lng])}
   }
 }

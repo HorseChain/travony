@@ -11,6 +11,7 @@ import HubDetailScreen from "@/screens/HubDetailScreen";
 import DriverCoffeeOrdersScreen from "@/screens/driver/DriverCoffeeOrdersScreen";
 import EvDriverScreen from "@/screens/driver/EvDriverScreen";
 import HeadingModeScreen from "@/screens/driver/HeadingModeScreen";
+import TapVerifyScreen from "@/screens/TapVerifyScreen";
 
 export type DriverHomeStackParamList = {
   DriverHome: undefined;
@@ -23,6 +24,7 @@ export type DriverHomeStackParamList = {
   DriverCoffeeOrders: undefined;
   EvDriver: undefined;
   HeadingMode: undefined;
+  TapVerify: undefined;
 };
 
 const Stack = createNativeStackNavigator<DriverHomeStackParamList>();
@@ -81,6 +83,11 @@ export default function DriverHomeStackNavigator() {
         name="HeadingMode"
         component={HeadingModeScreen}
         options={{ headerTitle: "Heading Mode" }}
+      />
+      <Stack.Screen
+        name="TapVerify"
+        component={TapVerifyScreen}
+        options={{ headerShown: false }}
       />
     </Stack.Navigator>
   );

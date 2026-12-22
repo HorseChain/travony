@@ -76,6 +76,44 @@
     <tbody id="pqcRows"><tr><td colspan="9" class="empty">Loading…</td></tr></tbody>
   </table></div>
 
+  <h2 id="movement">Movement proofs</h2>
+  <p class="sub" style="margin-bottom:12px">Sealed from the green Tap to Verify circle: signed checks taken every 2 to 3 minutes. Only fingerprints of the checks are public, never locations or names. A proof shows the checks were not changed afterwards. It cannot prove a location was real.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Proof</th><th>Started (UTC)</th><th>Who</th><th class="n">Checks passed</th><th>Ride</th><th>Merkle root</th><th></th></tr></thead>
+    <tbody id="mvRows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+  </table></div>
+  <script>
+  (function(){
+    function el(t,c,x){ var e=document.createElement(t); if(c) e.className=c; if(x!==undefined) e.textContent=x; return e; }
+    function bytes(h){ return h.match(/../g).map(function(p){return parseInt(p,16);}); }
+    function sha(prefix, parts){
+      var all=[prefix]; parts.forEach(function(p){ all=all.concat(bytes(p)); });
+      return crypto.subtle.digest("SHA-256", new Uint8Array(all)).then(function(b){ return Array.prototype.map.call(new Uint8Array(b),function(n){return ("0"+n.toString(16)).slice(-2);}).join(""); });
+    }
+    // RFC 6962 tree, rebuilt in this browser from the check fingerprints.
+    function tree(l){
+      if (l.length===1) return Promise.resolve(l[0]);
+      var k=1; while(k*2<l.length) k*=2;
+      return Promise.all([tree(l.slice(0,k)), tree(l.slice(k))]).then(function(p){ return sha(1,p); });
+    }
+    function root(leaves){ return Promise.all(leaves.map(function(h){ return sha(0,[h]); })).then(tree); }
+    fetch("/api/verify/feed").then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(d){
+      var tb=document.getElementById("mvRows"); tb.textContent="";
+      if (!d.proofs.length){ var tr=el("tr"), td=el("td","empty","No movement proofs yet."); td.colSpan=7; tr.appendChild(td); tb.appendChild(tr); return; }
+      d.proofs.forEach(function(p){
+        var tr=el("tr");
+        [p.proofId, p.startedAt.slice(0,16).replace("T"," "), p.role].forEach(function(v,i){ tr.appendChild(el("td",i===0?"mono":null,v)); });
+        tr.appendChild(el("td","n",p.checksVerified+" of "+p.checks));
+        tr.appendChild(el("td",null,p.rideCompleted?"Completed ride":"No completed ride"));
+        tr.appendChild(el("td","mono",p.merkleRoot.slice(0,16)+"…"));
+        var cell=el("td"), b=el("button",null,"Check"); b.type="button";
+        b.onclick=function(){ b.disabled=true; root(p.leaves).then(function(x){ b.textContent = x===p.merkleRoot ? "Root matches" : "Does not match"; }); };
+        cell.appendChild(b); tr.appendChild(cell); tb.appendChild(tr);
+      });
+    }).catch(function(){ var tb=document.getElementById("mvRows"); tb.textContent=""; var tr=el("tr"), td=el("td","empty","Could not load movement proofs."); td.colSpan=7; tr.appendChild(td); tb.appendChild(tr); });
+  })();
+  </script>
+
   <h2>Public keys</h2>
   <p class="sub" style="margin-bottom:0">Active and retired signing keys. Retired keys stay listed so old receipts stay checkable. Machine-readable copy: <a href="/.well-known/travony-pqc-keys.json">/.well-known/travony-pqc-keys.json</a>.</p>
   <div class="keys" id="keys"><div class="key">Loading…</div></div>

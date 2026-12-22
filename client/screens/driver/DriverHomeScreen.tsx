@@ -23,6 +23,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { ThemedView } from "@/components/ThemedView";
 import { ThemedText } from "@/components/ThemedText";
 import RideMap from "@/components/RideMap";
+import { TapVerifyButton } from "@/components/TapVerifyButton";
 import LiteTripView from "@/components/LiteTripView";
 import { useLiteMode, litePollMs } from "@/hooks/useLiteMode";
 import { useTheme } from "@/hooks/useTheme";
@@ -1481,8 +1482,13 @@ export default function DriverHomeScreen() {
         )}
       </View>
 
-      {isOnline && !incomingRequest ? (
-        <View style={[styles.bottomControls, { bottom: tabBarHeight + Spacing.lg }]}>
+      {!incomingRequest ? (
+        <View style={[styles.bottomControls, { bottom: tabBarHeight + Spacing.lg }]} pointerEvents="box-none">
+          <View style={styles.tapVerify}>
+            <TapVerifyButton onPress={() => navigation.navigate("TapVerify")} />
+          </View>
+          {isOnline ? (
+            <>
           {showGoLiveNudge ? (
             <Pressable
               style={[styles.goLiveNudge, { backgroundColor: theme.backgroundRoot, borderColor: Colors.liveRed + "30" }]}
@@ -1529,6 +1535,8 @@ export default function DriverHomeScreen() {
               <ThemedText style={styles.goLiveChipText}>Go Live</ThemedText>
             </Pressable>
           </View>
+            </>
+          ) : null}
         </View>
       ) : null}
 
@@ -2240,6 +2248,9 @@ const styles = StyleSheet.create({
     left: Spacing.lg,
     right: Spacing.lg,
     gap: Spacing.md,
+  },
+  tapVerify: {
+    alignSelf: "flex-end",
   },
   searchingCard: {
     flexDirection: "row",

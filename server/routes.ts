@@ -167,6 +167,7 @@ import { rideLedgerRouter } from "./rideLedger";
 import { settleRide, startSettlementEngine } from "./settlement";
 import { payTip, parseTipMethod, TipError } from "./tips";
 import { riderCardRouter } from "./riderCardRoutes";
+import { tapVerifyRouter } from "./tapVerifyRoutes";
 import { placeHold, releaseRideHolds, releaseHold, CardError, cardCurrencyOk, MAX_HOLD_LEAD_MS } from "./riderCard";
 import { pqcLedgerRouter } from "./pqcLedger";
 import { ledgerAnchorRouter, startLedgerAnchor } from "./ledgerAnchor";
@@ -8608,6 +8609,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(openClawRouter);
   if (serverFeatureEnabled("coffee")) app.use(coffeeRouter);
   app.use(riderCardRouter);
+  app.use(tapVerifyRouter);
   app.use(assistantRouter);
   app.use(conversationsRouter);
   app.use(guestAssistantRouter);

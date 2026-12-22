@@ -38,6 +38,9 @@ yarn-error.*
 
 app-example
 
+# built by npm run verify:build
+/server/public/tap-verify/
+
 # generated native folders
 /ios
 /android

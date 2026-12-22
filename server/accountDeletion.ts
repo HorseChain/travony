@@ -33,6 +33,8 @@ import {
   driverCryptoSettings,
   driverDocuments,
   evCarConnections,
+  verifySessions,
+  verifyPulses,
   accountDeletionRequests,
   assistantConversations,
 } from "@shared/schema";
@@ -192,6 +194,13 @@ export async function deleteAccount(
       await tx.delete(driverCryptoSettings).where(eq(driverCryptoSettings.driverId, driverRecord.id));
       await tx.delete(evCarConnections).where(eq(evCarConnections.driverId, driverRecord.id));
     }
+
+    // Tap to Verify: erase stored locations; public proofs hold only hashes and stay.
+    const mine = await tx.select({ id: verifySessions.id }).from(verifySessions).where(eq(verifySessions.userId, userId));
+    for (const v of mine) await tx.delete(verifyPulses).where(eq(verifyPulses.sessionId, v.id));
+    await tx.update(verifySessions)
+      .set({ userId: null, status: "completed", lastLat: null, lastLng: null, prevLat: null, prevLng: null })
+      .where(eq(verifySessions.userId, userId));
 
     // Kill every session so no device stays signed in.
     await tx.delete(sessions).where(eq(sessions.userId, userId));

@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CW1Pill } from "@/components/cw1/CW1";
 import { HomeDeck, useHomeDeck } from "@/components/HomeDeck";
+import { TapVerifyButton } from "@/components/TapVerifyButton";
 import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
@@ -765,30 +766,18 @@ export default function AssistantHomeScreen() {
           {!conversationStarted ? (
             <View style={styles.emptyState}>
               <Animated.View entering={FadeInDown.springify().damping(15)}>
-                <Pressable
-                  onPress={voice.supported ? onMicPress : undefined}
-                  style={({ pressed }) => [
-                    styles.heroOrb,
-                    {
-                      backgroundColor:
-                        voice.state === "recording" ? "#E5484D22" : theme.primary + "18",
-                      borderColor:
-                        voice.state === "recording" ? "#E5484D55" : theme.primary + "40",
-                      opacity: pressed ? 0.85 : 1,
-                      transform: [{ scale: pressed ? 0.94 : 1 }],
-                    },
-                  ]}
-                >
-                  {voice.supported ? (
-                    <Ionicons
-                      name={voice.state === "recording" ? "stop" : "mic"}
-                      size={34}
-                      color={voice.state === "recording" ? "#E5484D" : theme.primary}
-                    />
-                  ) : (
-                    <View style={[styles.heroOrbInner, { backgroundColor: theme.primary }]} />
-                  )}
-                </Pressable>
+                {voice.state === "recording" ? (
+                  <Pressable
+                    onPress={onMicPress}
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop listening"
+                    style={[styles.heroOrb, { backgroundColor: "#E5484D22", borderColor: "#E5484D55" }]}
+                  >
+                    <Ionicons name="stop" size={34} color="#E5484D" />
+                  </Pressable>
+                ) : (
+                  <TapVerifyButton onPress={() => { if (requireAuth()) navigation.navigate("TapVerify"); }} />
+                )}
               </Animated.View>
               <Animated.View entering={FadeInDown.springify().damping(15).delay(80)}>
                 <ThemedText style={styles.greeting}>{greeting}</ThemedText>
@@ -1077,11 +1066,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: Spacing.lg,
     borderWidth: 1.5,
-  },
-  heroOrbInner: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
   },
   greeting: {
     fontSize: 32,

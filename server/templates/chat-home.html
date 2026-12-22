@@ -64,7 +64,9 @@
   .col { max-width:720px; width:100%; margin-inline:auto; flex:1; display:flex; flex-direction:column; }
   .hero { text-align:center; padding:6vh 0 8px; flex:1; display:flex; flex-direction:column; }
   .hero[hidden] { display:none; }
-  .orb { width:72px; height:72px; border-radius:50%; margin:auto auto 20px; background:radial-gradient(circle at 30% 30%,color-mix(in srgb,var(--accent) 70%,#fff),var(--accent)); box-shadow:0 0 0 10px color-mix(in srgb,var(--accent) 14%,transparent); animation:breathe 4s ease-in-out infinite; }
+  .orb-label { display:block; font-size:13px; font-weight:600; color:var(--dim); margin-bottom:12px; }
+  .orb:active { animation:none; transform:scale(.93); }
+  .orb { flex:none; border:0; padding:0; cursor:pointer; width:72px; height:72px; border-radius:50%; margin:auto auto 16px; background:radial-gradient(circle at 30% 30%,color-mix(in srgb,var(--accent) 70%,#fff),var(--accent)); box-shadow:0 0 0 10px color-mix(in srgb,var(--accent) 14%,transparent); animation:breathe 4s ease-in-out infinite; }
   @keyframes breathe { 50% { transform:scale(1.05); } }
   .hero h1 { font-size:clamp(26px,4vw,34px); letter-spacing:-.6px; margin:0 0 6px; }
   .hero p { margin:0; color:var(--dim); }
@@ -183,7 +185,7 @@
   .moments[hidden] { display:none; }
   .moments::-webkit-scrollbar { display:none; }
   .moments button { flex:none; min-height:48px; padding:0 16px; border-radius:24px; border:1px solid var(--cw-hair); background:transparent; font-weight:600; font-size:14px; }
-  .hero.has-deck .orb { width:56px; height:56px; margin-bottom:12px; box-shadow:0 0 0 8px color-mix(in srgb,var(--accent) 14%,transparent); }
+  .hero.has-deck .orb { width:56px; height:56px; margin-bottom:10px; box-shadow:0 0 0 8px color-mix(in srgb,var(--accent) 14%,transparent); }
   .hero.has-deck { padding-top:2vh; }
   .dm .row .av, .dmh .av { width:36px; height:36px; border-radius:50%; background:var(--panel) center/cover; flex:none; }
   .dm .badge { min-width:22px; height:22px; padding:0 7px; border-radius:11px; background:var(--accent); color:var(--accent-ink); font-size:12px; font-weight:800; display:grid; place-items:center; }
@@ -290,7 +292,8 @@
     <div class="scroll" id="scroll" aria-live="polite">
       <div class="col" id="log">
         <section class="hero" id="hero">
-          <div class="orb" aria-hidden="true"></div>
+          <button class="orb" type="button" data-tap-verify aria-label="Tap to verify"></button>
+          <span class="orb-label" aria-hidden="true">Tap to verify</span>
           <h1 id="greet">Where to?</h1>
           <section class="deck" id="deck" aria-label="Book a ride and explore your city">
             <button class="bookcard" id="bookCard" type="button">
@@ -1294,5 +1297,7 @@
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(function () {});
 })();
 </script>
+<link rel="stylesheet" href="/tap-verify/index.css">
+<script src="/tap-verify/index.js" defer></script>
 </body>
 </html>
