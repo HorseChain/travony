@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { signOutVerify } from "@/lib/verify/engine";
 
 const AUTH_KEY = "@travony_auth";
 const USER_KEY = "@travony_user";
@@ -137,6 +138,7 @@ export function useAuth() {
 
   const logout = useCallback(async () => {
     try {
+      void signOutVerify(); // background checks belong to the person signing out
       await Promise.all([
         AsyncStorage.removeItem(AUTH_KEY),
         AsyncStorage.removeItem(USER_KEY),

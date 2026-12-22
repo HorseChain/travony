@@ -199,7 +199,7 @@ export async function deleteAccount(
     const mine = await tx.select({ id: verifySessions.id }).from(verifySessions).where(eq(verifySessions.userId, userId));
     for (const v of mine) await tx.delete(verifyPulses).where(eq(verifyPulses.sessionId, v.id));
     await tx.update(verifySessions)
-      .set({ userId: null, status: "completed", lastLat: null, lastLng: null, prevLat: null, prevLng: null })
+      .set({ userId: null, status: "completed", notifyEmail: null, lastLat: null, lastLng: null, prevLat: null, prevLng: null })
       .where(eq(verifySessions.userId, userId));
 
     // Kill every session so no device stays signed in.

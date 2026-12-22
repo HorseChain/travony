@@ -124,7 +124,7 @@ async function start(token: string) {
     const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
     const publicKey = await crypto.subtle.exportKey("jwk", pair.publicKey);
     const res = await fetch("/api/verify/sessions", {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ publicKey }),
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ publicKey, tzOffsetMin: new Date().getTimezoneOffset() }),
     });
     const body = await json(res);
     if (!res.ok) return ctx.postMessage({ type: "error", message: body.message || "Could not start", fatal: true });

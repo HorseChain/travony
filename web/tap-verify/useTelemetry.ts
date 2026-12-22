@@ -94,3 +94,19 @@ export function useTelemetry() {
     },
   };
 }
+
+/**
+ * Inside the Android apps the checks run natively so they continue in the background.
+ * The page only asks to start or stop, and draws the state the app sends it.
+ */
+export function useNativeTelemetry(): ReturnType<typeof useTelemetry> {
+  const [state, setState] = useState<Telemetry>(idle);
+  const toApp = (type: string) => (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type }));
+  useEffect(() => {
+    const show = (e: Event) => setState({ ...idle, ...(e as CustomEvent<Telemetry>).detail });
+    window.addEventListener("tv-native", show);
+    toApp("native-ready");
+    return () => window.removeEventListener("tv-native", show);
+  }, []);
+  return { state, start: () => { if (getToken()) toApp("start"); }, stop: () => toApp("stop") };
+}

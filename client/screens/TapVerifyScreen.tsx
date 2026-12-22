@@ -1,7 +1,8 @@
 /**
  * Tap to Verify inside T Ride and T Driver. The screen itself is the same page as on
- * noderoad.net (/tap-verify-app, see web/tap-verify); the app adds the location
- * permission, keeps the screen on, and handles sharing and leaving.
+ * noderoad.net (/tap-verify-app, see web/tap-verify). On Android the checks themselves
+ * run in the app (lib/verify/engine), so they continue after this screen is closed and the
+ * page only shows them. Elsewhere the page runs them and they stop when the screen closes.
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Platform, Pressable, Share, StyleSheet, View } from "react-native";
@@ -9,12 +10,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { useKeepAwake } from "expo-keep-awake";
 import * as Location from "expo-location";
+import * as Notifications from "expo-notifications";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
 
 import { ThemedText } from "@/components/ThemedText";
 import { Colors, Spacing, Typography } from "@/constants/theme";
 import { useTabBarInset } from "@/hooks/useTabBarInset";
 import { getApiUrl, getAuthToken } from "@/lib/query-client";
+import { backgroundVerifyAvailable, getVerifyState, resumeVerify, startVerify, stopVerify, subscribeVerify } from "@/lib/verify/engine";
 
 const BG = "#070B10";
 
@@ -35,11 +38,20 @@ export default function TapVerifyScreen() {
     let alive = true;
     (async () => {
       if (Platform.OS !== "web") await Location.requestForegroundPermissionsAsync().catch(() => null);
+      // Android shows a notification while checks run in the background.
+      if (backgroundVerifyAvailable) await Notifications.requestPermissionsAsync().catch(() => null);
+      void resumeVerify();
       const t = await getAuthToken().catch(() => null);
       if (alive) setToken(t);
     })();
     return () => { alive = false; };
   }, []);
+
+  // Hand the page what the background checks are doing, whenever it changes.
+  const show = () => web.current?.injectJavaScript(
+    `window.dispatchEvent(new CustomEvent("tv-native", { detail: ${JSON.stringify(getVerifyState())} })); true;`,
+  );
+  useEffect(() => (backgroundVerifyAvailable ? subscribeVerify(show) : undefined), []);
 
   // Browser preview only: the page is in a frame and its ✕ asks us to close.
   useEffect(() => {
@@ -49,8 +61,8 @@ export default function TapVerifyScreen() {
     return () => window.removeEventListener("message", onFrame);
   }, [navigation]);
 
-  // Leaving ends the checks, so ask first and let the page seal the proof.
-  usePreventRemove(active, ({ data }) => {
+  // Without background checks, leaving ends them: ask first and let the page seal the proof.
+  usePreventRemove(active && !backgroundVerifyAvailable, ({ data }) => {
     Alert.alert("Stop checking?", "Checks only run while this screen is open.", [
       { text: "Stay", style: "cancel" },
       {
@@ -73,7 +85,10 @@ export default function TapVerifyScreen() {
   const onMessage = (event: { nativeEvent: { data: string } }) => {
     let m: { type?: string; active?: boolean; json?: string };
     try { m = JSON.parse(event.nativeEvent.data); } catch { return; }
-    if (m.type === "state") setActive(!!m.active);
+    if (m.type === "native-ready") show();
+    else if (m.type === "start") void startVerify();
+    else if (m.type === "stop") void stopVerify();
+    else if (m.type === "state") setActive(!!m.active);
     else if (m.type === "close") navigation.goBack();
     else if (m.type === "proof" && m.json) void Share.share({ message: m.json });
     else if (m.type === "record") void Linking.openURL(new URL("/ledger#movement", getApiUrl()).href);
@@ -108,9 +123,9 @@ export default function TapVerifyScreen() {
           onError={() => setFailed(true)}
           onHttpError={(e) => { if (e.nativeEvent.url === url) setFailed(true); }}
           // The page reads the app's own sign-in; it never goes in the address.
-          injectedJavaScriptBeforeContentLoaded={token
-            ? `try { localStorage.setItem("travonyWebToken", ${JSON.stringify(token)}); } catch (e) {} true;`
-            : `try { localStorage.removeItem("travonyWebToken"); } catch (e) {} true;`}
+          injectedJavaScriptBeforeContentLoaded={`window.tvNative = ${backgroundVerifyAvailable}; try { ${token
+            ? `localStorage.setItem("travonyWebToken", ${JSON.stringify(token)})`
+            : `localStorage.removeItem("travonyWebToken")`}; } catch (e) {} true;`}
           javaScriptEnabled
           domStorageEnabled
           geolocationEnabled

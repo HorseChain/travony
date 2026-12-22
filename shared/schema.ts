@@ -3465,6 +3465,8 @@ export const verifySessions = pgTable("verify_sessions", {
   unverifiedCount: integer("unverified_count").notNull().default(0),
   startedAt: timestamp("started_at").notNull(),
   endedAt: timestamp("ended_at"),
+  notifyEmail: text("notify_email"), // where to send results when the account has no real email
+  tzOffsetMin: integer("tz_offset_min"), // phone's Date#getTimezoneOffset, only to write times in the email
 }, (t) => [
   index("verify_sessions_status_idx").on(t.status, t.lastReceivedAt),
   index("verify_sessions_user_idx").on(t.userId),

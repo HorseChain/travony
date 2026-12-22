@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GreenButton } from "./GreenButton";
 import { LiveMap, type Node } from "./LiveMap";
-import { getToken, useTelemetry } from "./useTelemetry";
+import { getToken, useNativeTelemetry, useTelemetry } from "./useTelemetry";
+import { ResultsEmail } from "./ResultsEmail";
 import { REASONS } from "./types";
 
 export interface Controls { tap: () => void }
@@ -11,11 +12,14 @@ const signIn = () => { location.href = "/api/auth/google/start?role=customer&red
 /** Set when this page runs inside the T Ride / T Driver apps (TapVerifyScreen). */
 const inApp = (window as any).ReactNativeWebView as { postMessage(m: string): void } | undefined;
 const toApp = (message: object) => inApp?.postMessage(JSON.stringify(message));
+/** Android app builds that run the checks in the background set this before the page loads. */
+const native = !!inApp && (window as any).tvNative === true;
+const useChecks = native ? useNativeTelemetry : useTelemetry;
 /** The screen on its own page (the apps, and their browser preview, which frames it). */
 const standalone = location.pathname === "/tap-verify-app";
 
 export function VerifyApp({ register }: { register: (c: Controls) => void }) {
-  const t = useTelemetry();
+  const t = useChecks();
   const s = t.state;
   const [open, setOpen] = useState(!!inApp || standalone);
   const [nodes, setNodes] = useState<Node[]>([]);
@@ -83,7 +87,7 @@ export function VerifyApp({ register }: { register: (c: Controls) => void }) {
   else if (s.phase === "stopping") { head = "Finishing"; line = s.message || "Sending your checks and sealing the proof."; }
   else if (running) {
     if (s.sensors.gps === "denied") { head = "Location is blocked"; line = "Allow location for this site, then stop and start again."; }
-    else if (!s.last) { head = "First check in a few seconds"; line = "Keep this page open and the screen on."; }
+    else if (!s.last) { head = "First check in a few seconds"; line = native ? "You can leave this screen. Checks keep running." : "Keep this page open and the screen on."; }
     else if (s.last.verified) { head = "Verified"; line = `${s.verified} of ${s.total} checks passed. Next one in 2 to 3 minutes.`; }
     else { head = "Not verified"; line = "Last check: " + s.last.reasons.map((r) => REASONS[r] || r).join(", ") + "."; }
   } else if (s.finished) {
@@ -125,11 +129,12 @@ export function VerifyApp({ register }: { register: (c: Controls) => void }) {
             <div className="tv-chips">
               <span>{s.sensors.gps === "on" ? `GPS ±${s.sensors.accuracyM} m` : "GPS waiting"}</span>
               <span>{s.sensors.motion === "on" ? "Motion on" : s.sensors.motion === "waiting" ? "Motion waiting" : s.sensors.motion === "denied" ? "Motion blocked" : "No motion sensor"}</span>
-              <span>{inApp || s.sensors.awake ? "Screen stays on" : "Screen may sleep"}</span>
+              <span>{native ? "Runs in background" : inApp || s.sensors.awake ? "Screen stays on" : "Screen may sleep"}</span>
               {s.queued ? <span>{s.queued} waiting to send</span> : null}
               {s.rideLinked ? <span>Linked to your ride</span> : null}
             </div>
           ) : null}
+          {signedIn && s.sessionId ? <ResultsEmail sessionId={s.sessionId} /> : null}
           {running ? <button type="button" className="tv-btn" onClick={t.stop}>Stop and save proof</button> : null}
           {s.finished && s.sessionId ? (
             <div className="tv-actions">

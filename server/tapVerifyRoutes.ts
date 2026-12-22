@@ -8,6 +8,7 @@ import {
   VerifyError, acceptPulse, activeSessions, closeFinished, coarse, finalizeSession, followRide, fullReceipt,
   liveRidesOf, metres, receiptBody, startSession,
 } from "./tapVerify";
+import { emailTarget, isRealEmail, maskEmail } from "./tapVerifyEmail";
 
 export const tapVerifyRouter = Router();
 
@@ -44,6 +45,11 @@ const handle = (fn: (req: Request, res: Response) => Promise<unknown>) => async 
   }
 };
 
+/* Phones that stopped sending get their result closed and emailed even if nobody opens the map. */
+const sweep = () => void closeFinished().catch((e) => console.error("[TapVerify] sweep", e));
+setTimeout(sweep, 30_000).unref();
+setInterval(sweep, 5 * 60_000).unref();
+
 /* Road line between two checkpoints (public OSRM), cached; straight line if it cannot answer. */
 type LL = [number, number];
 const roads = new Map<string, LL[]>();
@@ -77,7 +83,8 @@ tapVerifyRouter.post("/api/verify/sessions", handle(async (req, res) => {
   const auth = await mustUser(req);
   limit(`start:${auth.userId}`, 10);
   const user = await storage.getUser(auth.userId);
-  const s = await startSession(auth.userId, user?.role ?? "customer", req.body?.publicKey);
+  const tz = Number(req.body?.tzOffsetMin);
+  const s = await startSession(auth.userId, user?.role ?? "customer", req.body?.publicKey, Date.now(), Number.isInteger(tz) && Math.abs(tz) <= 900 ? tz : null);
   res.json({ sessionId: s.id, publicId: s.publicId, role: s.role, rideLinked: !!s.rideId });
 }));
 
@@ -106,6 +113,30 @@ tapVerifyRouter.post("/api/verify/sessions/:id/stop", handle(async (req, res) =>
   if (!s || s.userId !== auth.userId) throw new VerifyError(404, "no_session", "Session not found");
   const receipt = await finalizeSession(s.id);
   res.json({ proof: receipt ? receiptBody(receipt) : null, checks: s.lastSeq });
+}));
+
+/* Where the result goes: the account's email, or one typed here when the account has none. */
+async function ownSession(req: Request) {
+  const auth = await mustUser(req);
+  const [s] = await db.select().from(verifySessions).where(eq(verifySessions.id, String(req.params.id)));
+  if (!s || s.userId !== auth.userId) throw new VerifyError(404, "no_session", "Session not found");
+  return { s, account: (await storage.getUser(auth.userId))?.email };
+}
+
+tapVerifyRouter.get("/api/verify/sessions/:id/email", handle(async (req, res) => {
+  const { s, account } = await ownSession(req);
+  const to = emailTarget(account, s.notifyEmail);
+  res.json({ resultsTo: to ? maskEmail(to) : null, canSet: !isRealEmail(account) });
+}));
+
+tapVerifyRouter.post("/api/verify/sessions/:id/email", handle(async (req, res) => {
+  const { s, account } = await ownSession(req);
+  limit(`email:${s.userId}`, 5);
+  if (isRealEmail(account)) throw new VerifyError(400, "has_email", "Results go to your account email");
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (email.length > 120 || !isRealEmail(email)) throw new VerifyError(400, "bad_email", "That email address does not look right");
+  await db.update(verifySessions).set({ notifyEmail: email }).where(eq(verifySessions.id, s.id));
+  res.json({ resultsTo: maskEmail(email), canSet: true });
 }));
 
 tapVerifyRouter.get("/api/verify/sessions/:id/receipt", handle(async (req, res) => {

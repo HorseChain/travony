@@ -12,7 +12,10 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { users, sessions, verifySessions, verifyPulses, verifyReceipts } from "@shared/schema";
 import { initPqc, listPqcKeys, sha3Hex, verifyWithPublicKey } from "../pqcSigner";
-import { GENESIS, assess, coarse, metres, pulseHash, startSession, acceptPulse, finalizeSession, fullReceipt, type Payload } from "../tapVerify";
+import { GENESIS, IDLE_CLOSE_MS, assess, closeFinished, coarse, metres, pulseHash, startSession, acceptPulse, finalizeSession, fullReceipt, type Payload } from "../tapVerify";
+import { isRealEmail, localTime, setResultMailer } from "../tapVerifyEmail";
+import { makeKey, signPayload } from "../../client/lib/verify/signing";
+import { randomBytes } from "node:crypto";
 import { tapVerifyRouter } from "../tapVerifyRoutes";
 import { buildMerkle } from "../merkleBatches";
 
@@ -51,7 +54,11 @@ async function phone(userId: string, startAt: number) {
   };
 }
 
-before(async () => { await initPqc(); });
+const mails: { to: string; subject: string; text: string }[] = [];
+before(async () => {
+  setResultMailer((to, subject, _html, text) => { mails.push({ to, subject, text }); }); // nothing real is sent
+  await initPqc();
+});
 after(async () => {
   if (sessionIds.length) {
     await db.delete(verifyReceipts).where(inArray(verifyReceipts.sessionId, sessionIds));
@@ -159,4 +166,49 @@ test("public map is coarse, the owner sees the exact point; only the owner gets 
   }
   const [s] = await db.select().from(verifySessions).where(eq(verifySessions.id, p.id));
   assert.equal(s.status, "active");
+});
+
+test("a check signed by the apps' own code is accepted", async () => {
+  const u = await mkUser("native");
+  const key = makeKey((n) => new Uint8Array(randomBytes(n)));
+  const at = Date.now() - 5000;
+  const s = await startSession(u.id, "customer", key.publicKey, at - 12_000);
+  sessionIds.push(s.id);
+  const payload = JSON.stringify({ v: 1, sessionId: s.id, seq: 1, prevHash: GENESIS, ts: at, lat: 25.3461, lng: 55.4209, speedKmh: null, heading: null, accuracyM: 9.5, accelVar: 0.3, accelPeak: 0.9, latencyMs: null });
+  const out = await acceptPulse(payload, signPayload(key.privateKey, payload));
+  assert.equal(out.pulse.verified, true);
+  await finalizeSession(s.id);
+});
+
+test("one result email per session, only to a real address, with no location in it", async () => {
+  assert.equal(isRealEmail("phone_971@travony.local"), false);
+  assert.equal(isRealEmail("someone@gmail.com"), true);
+  assert.equal(localTime(new Date("2026-12-22T10:05:00Z"), -240), "22 Dec 2026, 14:05 (UTC+4)");
+
+  const u = await mkUser("mail");
+  const t0 = Date.now() - 2 * IDLE_CLOSE_MS;
+  const p = await phone(u.id, t0);
+  await p.send(t0 + 12_000);
+  await p.send(t0 + 150_000);
+
+  // No real address on the account and none typed: nothing is sent.
+  const quiet = await phone((await mkUser("quiet")).id, t0);
+  await quiet.send(t0 + 12_000);
+  await db.update(verifySessions).set({ notifyEmail: "typed@gmail.com" }).where(eq(verifySessions.id, p.id));
+
+  mails.length = 0;
+  await closeFinished(); // the timer: the phone went silent
+  await finalizeSession(p.id);
+  await finalizeSession(quiet.id);
+  const mine = mails.filter((m) => m.to === "typed@gmail.com");
+  assert.equal(mine.length, 1);
+  assert.equal(mails.length, 1);
+  assert.equal(mine[0].subject, "Tap to Verify: 2 of 2 checks passed");
+  assert.ok(mine[0].text.includes("stopped sending"));
+  assert.ok(!mine[0].text.includes("25.34") && !mine[0].text.includes("55.42"));
+
+  // The next session remembers the address.
+  const again = await phone(u.id, Date.now() - 1000);
+  const [s] = await db.select().from(verifySessions).where(eq(verifySessions.id, again.id));
+  assert.equal(s.notifyEmail, "typed@gmail.com");
 });

@@ -9,11 +9,12 @@
  */
 import { createHash, createPublicKey, randomBytes, verify } from "crypto";
 import { z } from "zod";
-import { and, asc, desc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { drivers, rides, verifyPulses, verifyReceipts, verifySessions } from "@shared/schema";
 import { buildMerkle } from "./merkleBatches";
 import { getActiveSigner, sha3Hex } from "./pqcSigner";
+import { sendResults, type EndReason } from "./tapVerifyEmail";
 
 export const GENESIS = "0".repeat(64);
 export const MIN_GAP_MS = 60_000;
@@ -23,7 +24,7 @@ export const JUMP_LIMIT_KMH = 220;
 export const MAX_ACCURACY_M = 500;
 export const PUBLIC_CELL_DEG = 0.006; // cell centre is always within 500 m of the true point
 export const ON_MAP_MS = 7 * 60_000;
-const IDLE_CLOSE_MS = 6 * 3_600_000;
+export const IDLE_CLOSE_MS = 30 * 60_000; // silent this long = the phone stopped checking
 const LATE_MS = 10 * 60_000;
 const MAX_PULSES = 1000;
 const LIVE_RIDE = ["accepted", "arriving", "started", "in_progress"] as const;
@@ -128,17 +129,21 @@ export async function liveRidesOf(userId: string) {
 }
 
 /* ---------- sessions and pulses ---------- */
-export async function startSession(userId: string, userRole: string, publicKey: unknown, now = Date.now()) {
+export async function startSession(userId: string, userRole: string, publicKey: unknown, now = Date.now(), tzOffsetMin: number | null = null) {
   importPublicKey(publicKey);
   const open = await db.select().from(verifySessions).where(and(eq(verifySessions.userId, userId), eq(verifySessions.status, "active")));
-  for (const s of open) await finalizeSession(s.id);
+  for (const s of open) await finalizeSession(s.id, now, "replaced");
 
   const live = await liveRidesOf(userId);
   const ride = live.rows[0];
   const role = ride ? (ride.customerId === userId ? "rider" : "driver") : userRole === "driver" ? "driver" : "rider";
   const [s] = await db.insert(verifySessions).values({
     userId, role, rideId: ride?.id ?? null, publicKey: publicKey as object, publicId: randomBytes(8).toString("hex"),
-    lastHash: GENESIS, startedAt: new Date(now),
+    lastHash: GENESIS, startedAt: new Date(now), tzOffsetMin,
+    // An address typed for an earlier session is kept, so it is asked only once.
+    notifyEmail: (await db.select({ e: verifySessions.notifyEmail }).from(verifySessions)
+      .where(and(eq(verifySessions.userId, userId), isNotNull(verifySessions.notifyEmail)))
+      .orderBy(desc(verifySessions.startedAt)).limit(1))[0]?.e ?? null,
   }).returning();
   return s;
 }
@@ -194,7 +199,7 @@ export async function followRide(s: Session): Promise<{ linked: boolean; over: b
   }
   const [r] = await db.select({ status: rides.status }).from(rides).where(eq(rides.id, s.rideId));
   const over = r?.status === "completed" || r?.status === "cancelled";
-  if (over) await finalizeSession(s.id);
+  if (over) await finalizeSession(s.id, Date.now(), "ride_over");
   return { linked: true, over };
 }
 
@@ -214,15 +219,17 @@ export function receiptBody(r: typeof verifyReceipts.$inferSelect) {
   };
 }
 
-/** Close a session. A proof goes on the public record only when there are two or more checks. */
-export async function finalizeSession(sessionId: string, now = Date.now()) {
-  return db.transaction(async (tx) => {
+/** Close a session and email the result. A proof goes on the public record only when there are two or more checks. */
+export async function finalizeSession(sessionId: string, now = Date.now(), reason: EndReason = "stopped") {
+  let closedNow = false; // true for the one caller that actually closed it, so one email is sent
+  const receipt = await db.transaction(async (tx) => {
     const [s] = await tx.select().from(verifySessions).where(eq(verifySessions.id, sessionId)).for("update");
     if (!s) return null;
     const [have] = await tx.select().from(verifyReceipts).where(eq(verifyReceipts.sessionId, s.id));
     if (have || s.status !== "active") return have ?? null;
     const pulses = await tx.select().from(verifyPulses).where(eq(verifyPulses.sessionId, s.id)).orderBy(asc(verifyPulses.seq));
     await tx.update(verifySessions).set({ status: "completed", endedAt: new Date(now) }).where(eq(verifySessions.id, s.id));
+    closedNow = true;
     if (pulses.length < 2) return null;
 
     let rideCompleted = false;
@@ -242,17 +249,20 @@ export async function finalizeSession(sessionId: string, now = Date.now()) {
     const [receipt] = await tx.insert(verifyReceipts).values(values).returning();
     return receipt;
   });
+  // A failed email must never undo or hide the finished session.
+  if (closedNow) await sendResults(sessionId, reason, now).catch((e) => console.error("[TapVerify] result email", e));
+  return receipt;
 }
 
-/** Close sessions left open (tab closed) or whose ride has ended. Runs when the map or record is read. */
+/** Close sessions whose phone went silent or whose ride has ended. Runs on a timer and when the map or record is read. */
 export async function closeFinished(now = Date.now()) {
-  const rows = await db.select({ id: verifySessions.id }).from(verifySessions)
+  const rows = await db.select({ id: verifySessions.id, ride: rides.status }).from(verifySessions)
     .leftJoin(rides, eq(rides.id, verifySessions.rideId))
     .where(and(eq(verifySessions.status, "active"), or(
       inArray(rides.status, ["completed", "cancelled"]),
       lt(sql`coalesce(${verifySessions.lastReceivedAt}, ${verifySessions.startedAt})`, new Date(now - IDLE_CLOSE_MS).toISOString()),
     ))).limit(50);
-  for (const r of rows) await finalizeSession(r.id);
+  for (const r of rows) await finalizeSession(r.id, now, r.ride === "completed" || r.ride === "cancelled" ? "ride_over" : "silent");
 }
 
 /** The owner's own copy: every signed check, enough for anyone they give it to to verify. */
