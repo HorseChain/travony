@@ -14,7 +14,8 @@ type TransactionType =
   | "guarantee_payout"
   | "directional_premium"
   | "accountability_credit"
-  | "ride_fare_debit";
+  | "ride_fare_debit"
+  | "squad_credit";
 
 interface WalletTransaction {
   userId?: string;

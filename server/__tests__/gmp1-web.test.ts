@@ -133,7 +133,7 @@ test("public trip check: chain, ledger entry and Merkle status, with no money or
 test("rider receipt: exact split from the settlement row, and the verified-trips list", async () => {
   const { ride, rider } = await settledRide();
   const rc = await getRideReceipt(ride.id);
-  assert.deepEqual(rc, { currency: "AED", grossAmount: "100.00", driverAmount: "90.00", driverPercent: 90, refundAmount: null });
+  assert.deepEqual(rc, { currency: "AED", grossAmount: "100.00", driverAmount: "90.00", driverPercent: 90, refundAmount: null, paidWith: "Cash" });
   const trips = await getVerifiedTrips(rider.id);
   assert.equal(trips.length, 1);
   assert.equal(trips[0].record.intact, true);

@@ -21,6 +21,7 @@ import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useTheme } from "@/hooks/useTheme";
+import { useSavedCard } from "@/hooks/useSavedCard";
 import { apiRequest } from "@/lib/query-client";
 import { Colors, Spacing, BorderRadius, Typography } from "@/constants/theme";
 import type { HomeStackParamList } from "@/navigation/HomeStackNavigator";
@@ -235,6 +236,8 @@ export default function RatingScreen() {
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
   const [tip, setTip] = useState<number | null>(null);
+  const [tipMethod, setTipMethod] = useState<"wallet" | "card" | null>(null);
+  const savedCard = useSavedCard();
   const [showArrived, setShowArrived] = useState(true);
 
   const { data: ride } = useQuery<Ride>({
@@ -260,12 +263,14 @@ export default function RatingScreen() {
           rating,
           comment: comment || null,
           tip: tip || 0,
+          ...(tip && tipMethod ? { tipMethod } : {}),
         }),
         headers: { "Content-Type": "application/json" },
       });
     },
-    onSuccess: () => {
+    onSuccess: (r: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/rides"] });
+      if (r?.tipError) Alert.alert("Tip not sent", r.tipError);
       navigation.replace("Invoice", { rideId });
     },
     onError: (error: any) => {
@@ -360,6 +365,26 @@ export default function RatingScreen() {
               </Pressable>
             ))}
           </View>
+          {tip && savedCard.available && savedCard.card ? (
+            <View style={styles.tipOptions}>
+              {(["wallet", "card"] as const).map((m) => {
+                const on = (tipMethod ?? ((ride as any)?.paymentMethod === "card" ? "card" : "wallet")) === m;
+                return (
+                  <Pressable
+                    key={m}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    style={[styles.tipButton, { backgroundColor: on ? theme.primary : theme.backgroundDefault, borderColor: on ? theme.primary : theme.border }]}
+                    onPress={() => setTipMethod(m)}
+                  >
+                    <ThemedText style={[styles.tipText, { color: on ? theme.textOnPrimary : theme.text }]}>
+                      {m === "wallet" ? "From wallet" : savedCard.card!.label}
+                    </ThemedText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.section}>

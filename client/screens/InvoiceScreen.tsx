@@ -88,6 +88,13 @@ export default function InvoiceScreen() {
 
   const invoice = invoices.find((inv) => inv.invoiceType === "customer");
 
+  // "Visa •••• 4242" / "Wallet" / "Cash" from the server's receipt (card rides show the card used).
+  const { data: receiptInfo } = useQuery<{ payment?: { label?: string } }>({
+    queryKey: ["/api/rides", rideId, "receipt"],
+    enabled: !!rideId && !!ride && (ride as any).status === "completed",
+  });
+  const paidWithLabel = receiptInfo?.payment?.label;
+
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
     return date.toLocaleDateString("en-US", {
@@ -116,6 +123,8 @@ export default function InvoiceScreen() {
         return "Cash";
       case "wallet":
         return "Wallet";
+      case "card":
+        return paidWithLabel || "Card";
       default:
         return "Cash";
     }
@@ -287,7 +296,7 @@ export default function InvoiceScreen() {
                   </ThemedText>
                 ) : (
                   <Ionicons 
-                    name={ride.paymentMethod === "wallet" ? "wallet-outline" : "cash-outline"} 
+                    name={ride.paymentMethod === "wallet" ? "wallet-outline" : ride.paymentMethod === "card" ? "card-outline" : "cash-outline"} 
                     size={14} 
                     color={Colors.travonyGreen} 
                   />

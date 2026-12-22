@@ -233,7 +233,8 @@ export async function notifyUser(opts: NotifyOptions): Promise<NotifyResult> {
     } else {
       channels.sms = user.phone ? "skipped:pref" : "skipped:no-phone";
     }
-    if (!telegramSent && prefs.emailEnabled && user.email && user.email.includes("@")) {
+    // Reserved test/example domains can never receive mail, so never try (they only bounce).
+    if (!telegramSent && prefs.emailEnabled && user.email && user.email.includes("@") && !/\.(test|invalid|example|localhost)$/i.test(user.email.trim())) {
       const html = `<div style="font-family:sans-serif"><h3>${escapeHtml(opts.title)}</h3><p>${escapeHtml(opts.body)}</p><p style="color:#888;font-size:12px">Travony</p></div>`;
       queueEmail(user.email, opts.title, html, `${opts.title}\n\n${opts.body}`);
       channels.email = "queued";

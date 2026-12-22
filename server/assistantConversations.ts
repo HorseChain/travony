@@ -20,7 +20,7 @@ const router = Router();
 const TITLE_MAX = 60;
 const LIST_LIMIT = 50;
 // Card types that stay true when a chat is reopened later.
-const DURABLE_CARD_TYPES = new Set(["live_ride", "action"]);
+const DURABLE_CARD_TYPES = new Set(["live_ride", "seat_trip", "action"]);
 
 export function titleFromText(text: string): string {
   const clean = text.replace(/\s+/g, " ").trim();

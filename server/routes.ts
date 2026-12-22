@@ -162,6 +162,9 @@ import { agentRouter } from "./agentRoutes";
 import { goLiveRequestRouter } from "./goLiveRequestRoutes";
 import { rideLedgerRouter } from "./rideLedger";
 import { settleRide, startSettlementEngine } from "./settlement";
+import { payTip, parseTipMethod, TipError } from "./tips";
+import { riderCardRouter } from "./riderCardRoutes";
+import { placeHold, releaseRideHolds, releaseHold, CardError, cardCurrencyOk, MAX_HOLD_LEAD_MS } from "./riderCard";
 import { pqcLedgerRouter } from "./pqcLedger";
 import { ledgerAnchorRouter, startLedgerAnchor } from "./ledgerAnchor";
 import { initPqc } from "./pqcSigner";
@@ -1010,12 +1013,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.log("HRS payment selected - HorseChain token, trust-first settlement at ride end");
       } else if (paymentMethod === "cash") {
         console.log("Cash payment selected - rider will pay driver directly");
+      } else if (paymentMethod === "card") {
+        // A hold for the server-derived fare is placed below, just before the ride is created.
+        if (req.body.scheduledAt && new Date(req.body.scheduledAt).getTime() - Date.now() > MAX_HOLD_LEAD_MS) {
+          return res.status(400).json({ code: "CARD_TOO_EARLY", message: "Card can be used for rides up to 5 days ahead. Please pay by wallet or cash." });
+        }
       } else {
         return res.status(400).json({
           code: "INVALID_PAYMENT_METHOD",
           message: cryptoEnabled()
-            ? "Invalid payment method. Please use wallet, USDT, HRS, or cash."
-            : "Invalid payment method. Please use wallet or cash.",
+            ? "Invalid payment method. Please use wallet, card, USDT, HRS, or cash."
+            : "Invalid payment method. Please use wallet, card or cash.",
         });
       }
       
@@ -1256,6 +1264,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           });
         }
       }
+      if (paymentMethod === "card" && !cardCurrencyOk(req.body.currency)) {
+        return res.status(400).json({ code: "CARD_CURRENCY", message: "Card payment is not available in this area yet. Please pay by wallet or cash." });
+      }
       const feeBreakdown = calculateFeeBreakdown(fareToPersist, createFeePercent);
       
       // Intent-based matching
@@ -1370,6 +1381,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // (hashtext(customerId)) and re-check inside the critical section, so
       // check + insert are mutually exclusive across requests AND across
       // booking paths, even on multiple server instances.
+      // Card: hold the most this ride can cost (a shared ride can fall back to the solo fare, a
+      // named-fare offer can rise to its frozen ceiling). Settlement captures the final fare later.
+      let cardHold: Awaited<ReturnType<typeof placeHold>> | null = null;
+      if (paymentMethod === "card") {
+        const holdAmount = Math.max(
+          fareToPersist,
+          parseFloat(req.body.soloFare || "0") || 0,
+          parseFloat(req.body.offerCeiling || "0") || 0,
+        );
+        try {
+          cardHold = await placeHold({
+            userId: customerId, purpose: "ride_hold", rideId, amountMinor: Math.round(holdAmount * 100),
+            currency: req.body.currency || "AED", idempotencyKey: `travony-ride-hold:${rideId}`,
+            description: `Ride to ${String(req.body.dropoffAddress || "destination").slice(0, 80)}`,
+          });
+        } catch (e: any) {
+          if (e instanceof CardError) return res.status(e.status).json({ code: e.code.toUpperCase(), message: e.message });
+          throw e;
+        }
+      }
+
       const ride = await db.transaction(async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${customerId}))`);
         const lockedRecent = await storage.getRidesByCustomer(customerId);
@@ -1406,6 +1438,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // and skip every post-create side effect (events, broadcast, pooling) —
       // they already ran for the winning request.
       if (ride.id !== rideId) {
+        if (cardHold) await releaseHold(cardHold, "duplicate_booking").catch(() => undefined);
         console.log(`POST /api/rides - concurrent duplicate, returning existing ride ${ride.id}`);
         return res.status(200).json(ride);
       }
@@ -1818,6 +1851,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       if (req.body.status === "cancelled" && existingRide.status !== "cancelled") {
+        // A rider-side cancel frees the card hold now; a driver cancel waits for the rematch
+        // (the release sweep moves the hold to the new ride or frees it).
+        if (existingRide.paymentMethod === "card" && !isDriver) {
+          releaseRideHolds(existingRide.id).catch((e) => console.error("[card] release on cancel failed:", e?.message || e));
+        }
         // Keep the shared pool consistent when a pooled leg is cancelled so a
         // lone remaining rider is never stranded on the pooled discount path.
         // Awaited so a co-rider's immediate status read sees the reconciled pool.
@@ -1844,6 +1882,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
               console.log(`Auto-rematch successful for ride ${existingRide.id} -> ${result.newRideId}`);
             } else {
               console.log(`Auto-rematch failed for ride ${existingRide.id}: ${result.message}`);
+              // No replacement ride: free the card hold now.
+              if (existingRide.paymentMethod === "card") releaseRideHolds(existingRide.id, "rematch_failed").catch(() => undefined);
               // Credit already issued by rematch service if it failed
             }
           }).catch(console.error);
@@ -2607,37 +2647,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         comment: comment || null,
       });
       
-      // Process tip if provided
-      if (tip && tip > 0) {
-        const ride = await storage.getRide(rideId);
-        if (ride && ride.driverId) {
-          // Update ride with tip
-          await storage.updateRide(rideId, { tipAmount: tip.toString() });
-          
-          // Credit driver wallet
-          const driver = await storage.getDriver(ride.driverId);
-          if (driver) {
-            const currentBalance = parseFloat(driver.walletBalance || "0");
-            await storage.updateDriver(ride.driverId, {
-              walletBalance: (currentBalance + tip).toString(),
-            });
-            
-            // Record transaction
-            await storage.createWalletTransaction({
-              id: uuidv4(),
-              driverId: ride.driverId,
-              rideId: ride.id,
-              type: "ride_payment",
-              amount: tip.toString(),
-              currency: ride.currency || "AED",
-              status: "completed",
-              description: `Tip from rider for ride ${ride.id.substring(0, 8)}`,
-            });
-          }
+      // Tip: the rider is charged first (wallet or saved card), then the driver is credited.
+      let tipProcessed = false;
+      let tipError: string | undefined;
+      if (tip && Number(tip) > 0) {
+        try {
+          await payTip({ riderId: session.userId, rideId, amount: tip, method: parseTipMethod(req.body.tipMethod) });
+          tipProcessed = true;
+        } catch (e: any) {
+          if (!(e instanceof TipError)) throw e;
+          tipError = e.message;
         }
       }
       
-      res.json({ ...ratingData, tipProcessed: tip > 0 });
+      res.json({ ...ratingData, tipProcessed, ...(tipError ? { tipError } : {}) });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -3538,18 +3561,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Wallet routes - require auth and only allow access to own wallet
-  app.post("/api/wallet/topup", requireAuth, async (req: any, res) => {
-    try {
-      const { amount, currency } = req.body;
-      if (!amount || amount <= 0) {
-        return res.status(400).json({ message: "Invalid amount" });
-      }
-      const result = await walletService.topUpWallet(req.userId, amount, currency || "AED");
-      res.json({ success: true, newBalance: result.newBalance });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  // There is deliberately no "add money" endpoint here: a wallet is only credited
+  // after a payment is confirmed (for example the NOWPayments IPN below). An
+  // endpoint that credited the requested amount directly let anyone create money.
 
   app.get("/api/wallet/balance/:userId", requireAuth, async (req: any, res) => {
     try {
@@ -3720,125 +3734,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/rides/:id/pay", async (req, res) => {
+  // Pay for a finished ride that is still unpaid (short wallet, declined or expired card).
+  // Only the rider; money moves only through the settlement engine (see server/riderCardRoutes.ts).
+  app.post("/api/rides/:id/pay", requireAuth, async (req: any, res) => {
     try {
-      const { paymentMethod } = req.body;
-      const ride = await storage.getRide(req.params.id);
-      
-      if (!ride) {
-        return res.status(404).json({ message: "Ride not found" });
-      }
-
-      const existingPayment = await storage.getPaymentByRideId(ride.id);
-      if (existingPayment && existingPayment.status === "completed") {
-        return res.status(409).json({ 
-          code: "ALREADY_PAID",
-          message: "This ride has already been paid for" 
-        });
-      }
-
-      const fare = parseFloat(ride.actualFare || ride.estimatedFare || "0");
-      const user = await storage.getUser(ride.customerId);
-      if (!user) {
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      let paymentStatus = 'completed';
-
-      if (paymentMethod === 'wallet') {
-        const balance = parseFloat(user.walletBalance || "0");
-        if (balance < fare) {
-          return res.status(400).json({ message: "Insufficient wallet balance" });
-        }
-        await storage.updateUserWalletBalance(ride.customerId, -fare);
-
-        await storage.createWalletTransaction({
-          id: uuidv4(),
-          userId: ride.customerId,
-          rideId: ride.id,
-          type: 'ride_payment',
-          amount: (-fare).toFixed(2),
-          status: 'completed',
-          description: `Payment for ride to ${ride.dropoffAddress}`,
-          completedAt: new Date(),
-        });
-      } else if (paymentMethod === 'usdt') {
-        try {
-          const minAmount = await nowPaymentsService.getMinimumPaymentAmount("usdttrc20");
-          const estimatedUsdt = fare / 3.67;
-          if (estimatedUsdt < minAmount) {
-            return res.status(400).json({
-              code: "AMOUNT_TOO_SMALL",
-              message: `This fare is too small for USDT payment (minimum ~${(minAmount * 3.67).toFixed(0)} AED). Please use cash or wallet instead.`,
-              minimumUsdt: minAmount,
-            });
-          }
-
-          const orderId = `ride_${ride.id}_${Date.now()}`;
-          const currency = (ride.currency || "AED").toLowerCase();
-          
-          const baseUrl = process.env.REPLIT_DEV_DOMAIN 
-            ? `https://${process.env.REPLIT_DEV_DOMAIN}`
-            : `https://${process.env.REPLIT_DOMAINS?.split(",")[0] || "localhost:5000"}`;
-
-          const invoice = await nowPaymentsService.createInvoice({
-            price: fare,
-            currency: currency,
-            orderId: orderId,
-            description: `Ride payment: ${ride.pickupAddress} to ${ride.dropoffAddress}`,
-            callbackUrl: `${baseUrl}/api/payments/nowpayments/ipn`,
-            successUrl: `${baseUrl}/payment-success?type=${paymentMethod}`,
-            cancelUrl: `${baseUrl}/payment-cancelled`,
-          });
-
-          paymentStatus = 'pending_crypto';
-
-          await storage.createWalletTransaction({
-            id: uuidv4(),
-            userId: ride.customerId,
-            rideId: ride.id,
-            type: 'ride_payment',
-            amount: (-fare).toFixed(2),
-            status: 'pending',
-            description: `USDT payment pending for ride to ${ride.dropoffAddress}`,
-          });
-        } catch (paymentError: any) {
-          console.error("NOWPayments ride payment error:", paymentError);
-          
-          return res.status(402).json({ 
-            code: "PAYMENT_ERROR",
-            message: paymentError.message || "Payment processing failed. Please try another payment method.",
-          });
-        }
-      } else if (paymentMethod === 'hrs') {
-        // HRS (HorseChain ERC-20) — trust-first settlement.
-        // The rider transfers HRS from their linked Ethereum wallet.
-        // Platform records the payment as completed immediately.
-        paymentStatus = 'completed';
-        await storage.createWalletTransaction({
-          id: uuidv4(),
-          userId: ride.customerId,
-          rideId: ride.id,
-          type: 'ride_payment',
-          amount: (-fare).toFixed(2),
-          status: 'completed',
-          description: `HRS token payment for ride to ${ride.dropoffAddress}`,
-          completedAt: new Date(),
-        });
-      }
-
-      const payment = await storage.createPayment({
-        id: uuidv4(),
-        rideId: ride.id,
-        userId: ride.customerId,
-        amount: fare.toFixed(2),
-        method: paymentMethod,
-        status: paymentStatus,
-      });
-
-      res.json({ success: true, payment });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      const { payUnpaidRide } = await import("./riderCardRoutes");
+      res.json(await payUnpaidRide(req.userId, req.params.id, req.body?.method ?? req.body?.paymentMethod));
+    } catch (e: any) {
+      if (e instanceof CardError) return res.status(e.status).json({ code: e.code, message: e.message });
+      res.status(500).json({ message: e?.message || "Payment failed" });
     }
   });
 
@@ -5501,7 +5405,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const receipt = {
         receiptId: customerInvoice?.invoiceNumber || `RCP-${ride.id.substring(0, 8).toUpperCase()}`,
         rideId: ride.id,
-        status: "paid",
+        status: payment?.status === "pending" ? "unpaid" : "paid",
         createdAt: ride.completedAt || ride.createdAt,
         
         trip: {
@@ -5526,6 +5430,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
         payment: {
           method: payment?.method || ride.paymentMethod || "cash",
+          // "Visa •••• 4242", "Wallet", "Cash" — shown on the receipt.
+          label: (await (await import("./riderReceipts")).getRideReceipt(ride.id).catch(() => null))?.paidWith
+            || ((payment?.method || ride.paymentMethod) === "wallet" ? "Wallet" : (payment?.method || ride.paymentMethod) === "card" ? "Card" : "Cash"),
           status: payment?.status || "completed",
           processedAt: payment?.createdAt,
           paymentId: payment?.id,
@@ -6224,58 +6131,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Add tip to completed ride
   app.post("/api/rides/:id/tip", requireAuth, async (req: any, res) => {
     try {
-      const { amount } = req.body;
-      const ride = await storage.getRide(req.params.id);
-      
-      if (!ride) {
-        return res.status(404).json({ message: "Ride not found" });
-      }
-      if (ride.customerId !== req.userId) {
-        return res.status(403).json({ message: "Only the rider can add a tip" });
-      }
-      if (ride.status !== "completed") {
-        return res.status(400).json({ message: "Can only tip completed rides" });
-      }
-      if (!amount || amount <= 0) {
-        return res.status(400).json({ message: "Invalid tip amount" });
-      }
-      if (amount > 100) {
-        const tipCur = ride.currency || "AED";
-        return res.status(400).json({ message: `Maximum tip is 100 ${tipCur}` });
-      }
-
-      // Update ride with tip
-      await storage.updateRide(req.params.id, { tipAmount: amount.toString() });
-
-      // Credit driver wallet with tip
-      if (ride.driverId) {
-        const driver = await storage.getDriver(ride.driverId);
-        if (driver) {
-          const currentBalance = parseFloat(driver.walletBalance || "0");
-          await storage.updateDriver(ride.driverId, {
-            walletBalance: (currentBalance + amount).toString(),
-          });
-
-          await storage.createWalletTransaction({
-            id: uuidv4(),
-            driverId: ride.driverId,
-            rideId: ride.id,
-            type: "tip",
-            amount: amount.toString(),
-            currency: ride.currency || "AED",
-            status: "completed",
-            description: `Tip from rider (100% yours, no platform cut)`,
-            completedAt: new Date(),
-          });
-        }
-      }
-
-      res.json({ 
-        success: true, 
-        message: "Thank you for your generosity!",
-        tipAmount: amount 
-      });
+      const r = await payTip({ riderId: req.userId, rideId: req.params.id, amount: req.body?.amount, method: parseTipMethod(req.body?.method) });
+      res.json({ success: true, message: "Thank you for your generosity!", tipAmount: r.tipAmount, paidWith: r.paidWith });
     } catch (error: any) {
+      if (error instanceof TipError) return res.status(error.status).json({ code: error.code, message: error.message });
       res.status(500).json({ message: error.message });
     }
   });
@@ -8741,6 +8600,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(googleAuthRouter);
   app.use(openClawRouter);
   if (serverFeatureEnabled("coffee")) app.use(coffeeRouter);
+  app.use(riderCardRouter);
   app.use(assistantRouter);
   app.use(conversationsRouter);
   app.use(guestAssistantRouter);
@@ -8769,6 +8629,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(fleetDashboardRouter);
   const { corridorRouter } = await import("./corridors");
   app.use(corridorRouter);
+  if (serverFeatureEnabled("seatSlicing")) {
+    const { seatRouter } = await import("./seatRoutes");
+    app.use(seatRouter);
+    (await import("./seatSlicing")).startSeatWorker();
+  }
   if (serverFeatureEnabled("ev")) app.use(evRouter);
   app.use(discoveryRouter);
   app.use(carPersonaRouter);

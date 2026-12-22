@@ -31,6 +31,7 @@ import { useAuthGate } from "@/hooks/useAuthGate";
 import { Colors, Spacing, Typography, BorderRadius } from "@/constants/theme";
 import { FEATURES } from "@/constants/features";
 import { apiRequest } from "@/lib/query-client";
+import { useSeatEnabled } from "@/lib/seatApi";
 import type { DriverHomeStackParamList } from "@/navigation/driver/DriverHomeStackNavigator";
 import { DriverHomeSkeleton } from "@/components/SkeletonLoader";
 import { detectRegionFromCoordinates, getDefaultCurrencyForRegion } from "@shared/regionDetect";
@@ -588,6 +589,7 @@ export default function DriverHomeScreen() {
   const { liteMode } = useLiteMode();
   const navigation = useNavigation<NavigationProp>();
   const queryClient = useQueryClient();
+  const seatEnabled = useSeatEnabled();
 
   const [isOnline, setIsOnline] = useState(false);
   const [currentLocation, setCurrentLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -1412,6 +1414,31 @@ export default function DriverHomeScreen() {
                 <ThemedText style={styles.networkHubsTitle}>Network Hubs</ThemedText>
                 <ThemedText style={[styles.networkHubsSubtitle, { color: theme.textMuted }]}>
                   Demand hubs & yield
+                </ThemedText>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+            </Pressable>
+            ) : null}
+
+            {seatEnabled ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.networkHubsButton,
+                {
+                  backgroundColor: theme.backgroundElevated,
+                  borderColor: theme.border,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}
+              onPress={() => navigation.navigate("HeadingMode")}
+              accessibilityRole="button"
+              accessibilityLabel="Heading Mode"
+            >
+              <Ionicons name="git-merge-outline" size={20} color={Colors.travonyGreen} />
+              <View style={styles.networkHubsTextContainer}>
+                <ThemedText style={styles.networkHubsTitle}>Heading Mode</ThemedText>
+                <ThemedText style={[styles.networkHubsSubtitle, { color: theme.textMuted }]}>
+                  Share seats on your way
                 </ThemedText>
               </View>
               <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />

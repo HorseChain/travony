@@ -69,6 +69,7 @@ interface HomeData {
   subline: string;
   chips: { id: string; label: string; icon: string; message: string }[];
   activeRideId: string | null;
+  activeSeatId?: string | null;
   hasHome: boolean;
   hasWork: boolean;
 }
@@ -400,7 +401,9 @@ export default function AssistantHomeScreen() {
         setConversationId(conv?.id || id);
         setInlineRideIds(
           loaded.flatMap((m) =>
-            (m.cards || []).filter((c) => c.type === "live_ride").map((c: any) => c.rideId as string)
+            (m.cards || [])
+              .filter((c) => c.type === "live_ride" || c.type === "seat_trip")
+              .map((c: any) => (c.type === "seat_trip" ? c.bookingId : c.rideId) as string)
           )
         );
         scrollToEnd();
@@ -446,6 +449,9 @@ export default function AssistantHomeScreen() {
 
   const pinnedRideId =
     home?.activeRideId && !inlineRideIds.includes(home.activeRideId) ? home.activeRideId : null;
+  // A held Smart Relay seat is pinned the same way (hidden once its card is already in the chat).
+  const pinnedSeatId =
+    !pinnedRideId && home?.activeSeatId && !inlineRideIds.includes(home.activeSeatId) ? home.activeSeatId : null;
 
   const handleSend = () => {
     const text = input;
@@ -736,6 +742,11 @@ export default function AssistantHomeScreen() {
       {pinnedRideId ? (
         <Animated.View entering={FadeInDown.duration(220)} style={styles.pinnedRide}>
           <AssistantCard card={{ type: "live_ride", rideId: pinnedRideId }} handlers={handlers} />
+        </Animated.View>
+      ) : null}
+      {pinnedSeatId ? (
+        <Animated.View entering={FadeInDown.duration(220)} style={styles.pinnedRide}>
+          <AssistantCard card={{ type: "seat_trip", bookingId: pinnedSeatId }} handlers={handlers} />
         </Animated.View>
       ) : null}
 

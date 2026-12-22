@@ -11,6 +11,8 @@ import { apiRequest } from "@/lib/query-client";
 import { formatMoney } from "@/lib/formatMoney";
 import { CW1Button, CW1ActionStack, CW1DisclosureLink, CW1Pill } from "@/components/cw1/CW1";
 import { FEATURES } from "@/constants/features";
+import { useSavedCard, type SavedCardInfo } from "@/hooks/useSavedCard";
+import { SeatRelayCard, SeatTripCard, type SeatRelayCardData, type SeatTripCardData } from "@/components/assistant/SeatCards";
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
 
 // ============================================================================
@@ -42,6 +44,9 @@ export interface BookingCardData {
   surgeMultiplier: number;
   priceExplanation: string[];
   walletBalance: number;
+  /** The rider's saved card, if any, and whether card payment can be offered for this quote. */
+  savedCard?: SavedCardInfo | null;
+  cardAvailable?: boolean;
   confirmPayload: Record<string, any>;
   /** True only when pickup falls in an enforced zone requiring both permit + insurance. */
   licensedAndInsured?: boolean;
@@ -52,7 +57,9 @@ export type AssistantCardData =
   | { type: "places"; places: Array<AssistantPoint & { label: string; icon: string; reason: string }>; mapOption?: boolean }
   | { type: "action"; action: string; label: string }
   | { type: "live_ride"; rideId: string; status?: string }
-  | { type: "wallet"; balance: string; currency: string; transactions: Array<{ id: string; type: string; amount: string; currency: string; description: string; status: string; createdAt: string }> }
+  | SeatRelayCardData
+  | SeatTripCardData
+  | { type: "wallet"; balance: string; currency: string; transactions: Array<{ id: string; type: string; amount: string; currency: string; description: string; status: string; createdAt: string }>; savedCard?: SavedCardInfo | null; cardAvailable?: boolean }
   | { type: "rides"; rides: Array<{ id: string; pickupAddress: string; dropoffAddress: string; fare: string; currency: string; status: string; createdAt: string; hasBlockchainProof: boolean }> }
   | { type: "coffee"; items: Array<{ id: string; name: string; basePrice: number; currency: string; description: string; category: string }>; orderId?: string; status?: string }
   | { type: "prayer"; subscriptions: Array<{ id: string; mosqueName: string; prayers: string; status: string }> }
@@ -114,7 +121,15 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<"cash" | "wallet">("cash");
+  const [paymentMethod, setPaymentMethod] = useState<"cash" | "wallet" | "card">("cash");
+  const cardState = useSavedCard(!!card.cardAvailable);
+  const savedCard = cardState.card ?? card.savedCard ?? null;
+  const pickCard = async () => {
+    if (savedCard) return setPaymentMethod("card");
+    // No card yet: Stripe's own page collects it, then the card is selected.
+    const added = await cardState.addCard();
+    if (added) setPaymentMethod("card");
+  };
   const [declined, setDeclined] = useState(false);
   const [bookedRideId, setBookedRideId] = useState<string | null>(null);
 
@@ -208,14 +223,16 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
             </ThemedText>
           ))}
           <View style={styles.paymentRow}>
-            {(["cash", "wallet"] as const).map((m) => {
-              const disabled = m === "wallet" && !walletCoversFare;
+            {(card.cardAvailable ? (["cash", "wallet", "card"] as const) : (["cash", "wallet"] as const)).map((m) => {
+              const disabled = (m === "wallet" && !walletCoversFare) || (m === "card" && cardState.adding);
               const selected = paymentMethod === m;
               return (
                 <Pressable
                   key={m}
                   disabled={disabled}
-                  onPress={() => setPaymentMethod(m)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected, disabled }}
+                  onPress={() => (m === "card" ? pickCard() : setPaymentMethod(m))}
                   style={[
                     styles.paymentChip,
                     {
@@ -226,17 +243,25 @@ function BookingCard({ card, handlers }: { card: BookingCardData; handlers: Assi
                   ]}
                 >
                   <Ionicons
-                    name={m === "cash" ? "cash-outline" : "wallet-outline"}
+                    name={m === "cash" ? "cash-outline" : m === "wallet" ? "wallet-outline" : "card-outline"}
                     size={14}
                     color={selected ? theme.textOnPrimary : theme.text}
                   />
                   <ThemedText style={[styles.paymentChipText, { color: selected ? theme.textOnPrimary : theme.text }]}>
-                    {m === "cash" ? "Cash" : "Wallet"}
+                    {m === "cash" ? "Cash" : m === "wallet" ? "Wallet" : cardState.adding ? "Opening…" : savedCard ? `•••• ${savedCard.last4}` : "Add card"}
                   </ThemedText>
                 </Pressable>
               );
             })}
           </View>
+          {paymentMethod === "card" ? (
+            <ThemedText style={[styles.breakdownLine, { color: theme.textSecondary }]}>
+              We hold the fare on your card now and take it when the ride ends.
+            </ThemedText>
+          ) : null}
+          {cardState.addError ? (
+            <ThemedText style={[styles.errorText, { color: theme.error }]}>{cardState.addError}</ThemedText>
+          ) : null}
         </View>
       ) : null}
 
@@ -481,11 +506,32 @@ function LiveStreamsCard({ card }: { card: Extract<AssistantCardData, { type: "l
 // ---------------------------------------------------------------------------
 // Wallet card — balance + recent activity, deep-links to the Wallet tab.
 // ---------------------------------------------------------------------------
+const CARD_TOPUP_AMOUNTS = [25, 50, 100];
+
 function WalletCard({ card }: { card: Extract<AssistantCardData, { type: "wallet" }> }) {
   const { theme } = useTheme();
   const navigation = useNavigation<any>();
+  const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
+  const [balance, setBalance] = useState(card.balance);
+  const [topupNote, setTopupNote] = useState<string | null>(null);
+  const cardState = useSavedCard(!!card.cardAvailable);
+  const savedCard = cardState.card ?? card.savedCard ?? null;
   const shown = expanded ? card.transactions : card.transactions.slice(0, 2);
+  const topup = useMutation({
+    mutationFn: async (amount: number) =>
+      apiRequest("/api/payments/card/topup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount, requestId: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}` }),
+      }),
+    onSuccess: (r: any) => {
+      if (r?.balance) setBalance(String(r.balance));
+      setTopupNote(r?.status === "credited" ? `Added from ${r.paidWith}.` : "Your bank is still confirming. It will show here soon.");
+      queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0] || "").startsWith("/api/wallet") });
+    },
+    onError: (e: any) => setTopupNote(e?.message || "Top-up failed."),
+  });
   return (
     <CardShell>
       <Pressable onPress={() => navigation.getParent()?.navigate("WalletTab")} style={styles.bookingHeader}>
@@ -494,7 +540,7 @@ function WalletCard({ card }: { card: Extract<AssistantCardData, { type: "wallet
         </View>
         <View style={{ flex: 1 }}>
           <ThemedText style={styles.bookingFare}>
-            {formatMoney(parseFloat(card.balance), card.currency)}
+            {formatMoney(parseFloat(balance), card.currency)}
           </ThemedText>
           <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>Wallet balance</ThemedText>
         </View>
@@ -519,6 +565,44 @@ function WalletCard({ card }: { card: Extract<AssistantCardData, { type: "wallet
       ) : null}
       {card.transactions.length === 0 ? (
         <ThemedText style={[styles.emptyLine, { color: theme.textMuted }]}>No transactions yet.</ThemedText>
+      ) : null}
+      {card.cardAvailable ? (
+        <View style={[styles.breakdown, { borderTopColor: theme.border }]}>
+          {savedCard ? (
+            <>
+              <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>Top up from {savedCard.label}</ThemedText>
+              <View style={styles.paymentRow}>
+                {CARD_TOPUP_AMOUNTS.map((a) => (
+                  <Pressable
+                    key={a}
+                    accessibilityRole="button"
+                    disabled={topup.isPending}
+                    onPress={() => topup.mutate(a)}
+                    style={[styles.paymentChip, { backgroundColor: theme.backgroundDefault, borderColor: theme.border, opacity: topup.isPending ? 0.5 : 1 }]}
+                  >
+                    <ThemedText style={[styles.paymentChipText, { color: theme.text }]}>+{formatMoney(a, card.currency)}</ThemedText>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          ) : (
+            <View style={styles.paymentRow}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={cardState.adding}
+                onPress={() => cardState.addCard()}
+                style={[styles.paymentChip, { backgroundColor: theme.backgroundDefault, borderColor: theme.border }]}
+              >
+                <Ionicons name="card-outline" size={14} color={theme.text} />
+                <ThemedText style={[styles.paymentChipText, { color: theme.text }]}>{cardState.adding ? "Opening…" : "Add a card"}</ThemedText>
+              </Pressable>
+            </View>
+          )}
+          {topup.isPending ? <ActivityIndicator color={theme.primary} /> : null}
+          {topupNote || cardState.addError ? (
+            <ThemedText style={[styles.bookingMeta, { color: theme.textSecondary }]}>{topupNote || cardState.addError}</ThemedText>
+          ) : null}
+        </View>
       ) : null}
     </CardShell>
   );
@@ -1128,6 +1212,10 @@ export function AssistantCard({
       return <BookingCard card={card} handlers={handlers} />;
     case "live_ride":
       return <LiveRideCard card={card} />;
+    case "seat_relay":
+      return <SeatRelayCard card={card} handlers={handlers} />;
+    case "seat_trip":
+      return <SeatTripCard card={card} handlers={handlers} />;
     case "places":
       return <PlacesCard card={card} handlers={handlers} />;
     case "action":

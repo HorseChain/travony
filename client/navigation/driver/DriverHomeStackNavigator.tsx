@@ -10,6 +10,7 @@ import OpenClawScreen from "@/screens/OpenClawScreen";
 import HubDetailScreen from "@/screens/HubDetailScreen";
 import DriverCoffeeOrdersScreen from "@/screens/driver/DriverCoffeeOrdersScreen";
 import EvDriverScreen from "@/screens/driver/EvDriverScreen";
+import HeadingModeScreen from "@/screens/driver/HeadingModeScreen";
 
 export type DriverHomeStackParamList = {
   DriverHome: undefined;
@@ -21,6 +22,7 @@ export type DriverHomeStackParamList = {
   HubDetail: { hubId: string; hubName: string };
   DriverCoffeeOrders: undefined;
   EvDriver: undefined;
+  HeadingMode: undefined;
 };
 
 const Stack = createNativeStackNavigator<DriverHomeStackParamList>();
@@ -74,6 +76,11 @@ export default function DriverHomeStackNavigator() {
         name="EvDriver"
         component={EvDriverScreen}
         options={{ headerTitle: "My EV" }}
+      />
+      <Stack.Screen
+        name="HeadingMode"
+        component={HeadingModeScreen}
+        options={{ headerTitle: "Heading Mode" }}
       />
     </Stack.Navigator>
   );

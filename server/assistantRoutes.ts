@@ -21,6 +21,9 @@ import { COFFEE_MENU } from "./coffeeService";
 import { brainRespond, type BrainContext } from "./assistantBrain";
 import { priceRoute } from "./multiStop";
 import { handleConversationalArrival } from "./conversationalArrival";
+import { serverFeatureEnabled } from "./featureFlags";
+import { SeatError } from "./seatSlicing";
+import { buildSeatRelayCard, buildSquadJoinCard, activeSeatCard, extractSquadToken } from "./assistantSeat";
 
 const router: RouterType = Router();
 
@@ -53,6 +56,7 @@ const INTENTS = [
   "book_ride",
   "go_home",
   "go_work",
+  "smart_relay",
   "order_coffee",
   "prayer_ride",
   "schedule_arrival",
@@ -91,6 +95,10 @@ export function keywordParse(text: string): ParsedMessage | null {
   }
   if (hasAny("take me to work", "go to work", "to the office", "to office", "work please")) {
     return { intent: "go_work", destination: null, reply: null };
+  }
+  if (hasAny("smart relay", "moving car", "moving vehicle", "moving taxi", "share a seat", "my seat", "hop on a")) {
+    const to = t.match(/\bto\s+(.{2,})$/);
+    return { intent: "smart_relay", destination: to ? to[1].trim() : null, reply: null };
   }
   if (hasAny("coffee", "karak", "latte", "espresso", "cappuccino", "americano", "mocha", "matcha")) {
     return { intent: "order_coffee", destination: null, reply: null };
@@ -290,6 +298,10 @@ export async function buildBookingCard(
 
   const user = await storage.getUser(userId);
   const walletBalance = parseFloat(user?.walletBalance || "0") || 0;
+  const rc = await import("./riderCard");
+  const savedCard = user?.cardPaymentMethodId && user.cardLast4 ? { brand: user.cardBrand || "card", last4: user.cardLast4, label: rc.cardLabel({ brand: user.cardBrand, last4: user.cardLast4 }) } : null;
+  // Card is offered only where Stripe is set up and the currency can be charged by card.
+  const cardAvailable = rc.cardCurrencyOk(pricing.currency) && (await rc.cardPaymentsAvailable());
 
   return {
     type: "booking" as const,
@@ -307,6 +319,8 @@ export async function buildBookingCard(
     surgeMultiplier: Math.round(combinedMultiplier * 100) / 100,
     priceExplanation: pricing.priceExplanation,
     walletBalance,
+    savedCard,
+    cardAvailable,
     licensedInsured: await (await import("./zoneCompliance")).licensedInsuredAt(pickup.lat, pickup.lng),
     confirmPayload: {
       pickupAddress: pickup.address,
@@ -460,6 +474,8 @@ async function buildWalletCard(userId: string) {
     balance: user?.walletBalance || "0.00",
     currency: recent[0]?.currency || "AED",
     transactions: recent,
+    savedCard: user?.cardPaymentMethodId && user.cardLast4 ? { brand: user.cardBrand || "card", last4: user.cardLast4, label: (await import("./riderCard")).cardLabel({ brand: user.cardBrand, last4: user.cardLast4 }) } : null,
+    cardAvailable: await (await import("./riderCard")).cardPaymentsAvailable(),
   };
 }
 
@@ -648,6 +664,10 @@ const FOLLOW_UPS: Record<string, FollowUp[]> = {
     { id: "fu_live", label: "Who's live", icon: "radio-outline", message: "Who is live now" },
   ],
 };
+FOLLOW_UPS.smart_relay = [
+  { id: "fu_trips", label: "Recent trips", icon: "time-outline", message: "Show my recent trips" },
+  { id: "fu_ride", label: "Book a ride", icon: "car-outline", message: "Book a ride" },
+];
 FOLLOW_UPS.go_home = FOLLOW_UPS.book_ride;
 FOLLOW_UPS.go_work = FOLLOW_UPS.book_ride;
 
@@ -758,6 +778,9 @@ router.get("/api/assistant/home", async (req: any, res) => {
       chips.push({ id: "go_work", label: "To work", icon: "briefcase-outline", message: "Take me to work", baseScore: 1.5 + morningBoost });
     }
     chips.push({ id: "book_ride", label: "Book a ride", icon: "car-outline", message: "Book a ride", baseScore: 2 });
+    if (serverFeatureEnabled("seatSlicing")) {
+      chips.push({ id: "smart_relay", label: "Hop on a moving car", icon: "git-compare-outline", message: "Find me a seat on a moving vehicle", baseScore: 0.9 });
+    }
     chips.push({ id: "order_coffee", label: "Coffee", icon: "cafe-outline", message: "Order coffee", baseScore: 1 });
     chips.push({ id: "prayer_ride", label: "Prayer ride", icon: "moon-outline", message: "Prayer rides", baseScore: 0.8 });
     chips.push({ id: "schedule_arrival", label: "Arrive on time", icon: "alarm-outline", message: "Schedule an arrival", baseScore: 0.7 });
@@ -767,6 +790,7 @@ router.get("/api/assistant/home", async (req: any, res) => {
     const chipIntentMap: Record<string, string> = {
       go_home: "go_home",
       go_work: "go_work",
+      smart_relay: "smart_relay",
       book_ride: "book_ride",
       order_coffee: "order_coffee",
       prayer_ride: "prayer_ride",
@@ -799,6 +823,7 @@ router.get("/api/assistant/home", async (req: any, res) => {
       subline,
       chips: ranked,
       activeRideId: activeRide?.id || null,
+      activeSeatId: serverFeatureEnabled("seatSlicing") ? (await activeSeatCard(userId))?.bookingId ?? null : null,
       hasHome,
       hasWork,
     });
@@ -901,7 +926,11 @@ export async function runAssistantTurn(
   // 1) Parse: explicit destination beats everything, then keyword fast-path,
   // then LLM for free text.
   let parsed: ParsedMessage;
-  if (explicitDest) {
+  // "join ride <code>" from a friend's invite is read from the original text (the code is case-sensitive).
+  const squadToken = !explicitDest && serverFeatureEnabled("seatSlicing") ? extractSquadToken(text) : null;
+  if (squadToken) {
+    parsed = { intent: "smart_relay", destination: null, reply: null };
+  } else if (explicitDest) {
     parsed = { intent: "book_ride", destination: null, reply: null };
   } else {
     parsed = await parseMessage(text, history, await buildBrainContext(userId, hour));
@@ -939,6 +968,78 @@ export async function runAssistantTurn(
         card = await buildBookingCard(userId, pickup, dropoff);
         loggedDestination = dropoff;
         if (!reply) reply = wanted === "home" ? "Let's get you home. Here's your ride:" : "Off to work. Here's your ride:";
+        break;
+      }
+
+      case "smart_relay": {
+        if (!serverFeatureEnabled("seatSlicing")) {
+          reply = "Moving-vehicle seats are not available yet. Tell me where you're going and I'll book a normal ride.";
+          card = { type: "action", action: "open_map", label: "Pick on map" };
+          break;
+        }
+        // A seat the rider already holds comes first (also what "where is my seat" asks for).
+        const held = squadToken ? null : await activeSeatCard(userId);
+        if (held) {
+          card = held;
+          reply = "Here's your seat right now:";
+          break;
+        }
+        if (/\bmy seat\b|where is my|where'?s my/i.test(text) && !parsed.destination && !(parsed.destinations && parsed.destinations.length)) {
+          reply = "You don't have a seat right now. Tell me where you're going and I'll look for a vehicle already heading that way.";
+          card = null;
+          break;
+        }
+        if (!pickup) {
+          reply = needPickupReply;
+          card = { type: "action", action: "open_map", label: "Pick on map" };
+          break;
+        }
+        if (squadToken) {
+          try {
+            card = await buildSquadJoinCard(userId, squadToken, pickup);
+            reply = "Your friend's invite is open. Here's your seat on their vehicle:";
+          } catch (e) {
+            reply = e instanceof SeatError ? `${e.message}.` : "I couldn't open that invite. Ask your friend for a fresh one.";
+            card = null;
+          }
+          break;
+        }
+        const relayDest = parsed.destinations && parsed.destinations.length > 0 ? parsed.destinations[parsed.destinations.length - 1] : parsed.destination;
+        if (!relayDest) {
+          const { suggestions } = await getRiderDestinationSuggestions(userId, hour, dow, tzOffset);
+          if (suggestions.length > 0) {
+            card = {
+              type: "places",
+              places: suggestions.slice(0, 4).map((s) => ({ address: s.address, lat: s.lat, lng: s.lng, label: s.label, icon: s.icon, reason: s.reason })),
+              mapOption: true,
+            };
+            reply = "Where to? I'll look for a vehicle already heading that way:";
+          } else {
+            card = { type: "action", action: "open_map", label: "Pick on map" };
+            reply = "Where to? Pick your destination and I'll look for a vehicle already heading that way.";
+          }
+          break;
+        }
+        const found = await resolveDestination(userId, relayDest, hour, dow, tzOffset, pickup);
+        if (!found.resolved) {
+          if (found.options.length > 0) {
+            card = { type: "places", places: found.options, mapOption: true };
+            reply = "I found a few matching places — which one?";
+          } else {
+            card = { type: "action", action: "open_map", label: "Pick on map" };
+            reply = `I couldn't find "${relayDest}". Pick it on the map and I'll look for a vehicle.`;
+          }
+          break;
+        }
+        loggedDestination = found.resolved;
+        const relay = await buildSeatRelayCard(userId, pickup, found.resolved);
+        if (relay) {
+          card = relay;
+          reply = "I found a vehicle already heading your way:";
+        } else {
+          card = await buildBookingCard(userId, pickup, found.resolved);
+          reply = "No moving vehicle fits that trip right now. Here's a regular ride instead:";
+        }
         break;
       }
 
@@ -1031,8 +1132,14 @@ export async function runAssistantTurn(
           card = { type: "live_ride", rideId: active.id, status: active.status };
           if (!reply) reply = "Here's your ride right now:";
         } else {
-          if (!reply) reply = "You don't have a ride in progress. Want to book one?";
-          card = null;
+          const heldSeat = serverFeatureEnabled("seatSlicing") ? await activeSeatCard(userId) : null;
+          if (heldSeat) {
+            card = heldSeat;
+            reply = "Here's your seat right now:";
+          } else {
+            if (!reply) reply = "You don't have a ride in progress. Want to book one?";
+            card = null;
+          }
         }
         break;
       }
@@ -1151,9 +1258,21 @@ export async function runAssistantTurn(
       dow,
     });
 
+  // 3b) A normal quote can come with a seat on a vehicle that is already moving that way.
+  // Only a plain two-point quote gets one, and it is a second card (at most two per reply).
+  const extraCards: any[] = [];
+  if (parsed.intent !== "smart_relay" && card?.type === "booking" && !(card.stops && card.stops.length) && pickup && serverFeatureEnabled("seatSlicing")) {
+    const relay = await buildSeatRelayCard(userId, pickup, card.dropoff);
+    if (relay) {
+      extraCards.push(relay);
+      const cheaper = card.currency === "AED" && relay.options[0].fareAed < card.fare;
+      reply = `${reply.replace(/:\s*$/, "")}, and ${cheaper ? "a cheaper" : "another"} way there on a vehicle that's already moving:`;
+    }
+  }
+
   // 4) Cross-feature reply: when the message asks for two read-only things
   // ("show my wallet and who's live"), answer both with at most two cards.
-  const cards: any[] = card ? [card] : [];
+  const cards: any[] = card ? [card, ...extraCards] : [];
   if (!explicitDest && text.length <= 200 && LOOKUP_INTENTS.includes(parsed.intent)) {
     const segments = text.split(/\b(?:and|also|then|plus)\b|&|,/i).map((x) => x.trim()).filter(Boolean);
     if (segments.length > 1) {

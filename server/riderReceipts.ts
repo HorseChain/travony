@@ -12,6 +12,18 @@ export interface RideReceipt {
   driverAmount: string;
   driverPercent: number;
   refundAmount: string | null;
+  /** How the rider paid: "Visa •••• 4242", "Wallet", "Cash". */
+  paidWith: string;
+}
+
+async function paidWithLabel(rideId: string, method: string): Promise<string> {
+  if (method === "card") {
+    const { capturedCardForRide, cardLabel } = await import("./riderCard");
+    return cardLabel(await capturedCardForRide(rideId));
+  }
+  if (method === "wallet") return "Wallet";
+  if (method === "cash") return "Cash";
+  return method.toUpperCase();
 }
 
 const fmt = (minor: number) => (minor / 100).toFixed(2);
@@ -26,6 +38,7 @@ export async function getRideReceipt(rideId: string): Promise<RideReceipt | null
     driverAmount: fmt(s.driverMinor),
     driverPercent: Math.round((s.driverMinor / s.grossMinor) * 100),
     refundAmount: g && g.refundMinor > 0 ? fmt(g.refundMinor) : null,
+    paidWith: await paidWithLabel(rideId, s.paymentMethod),
   };
 }
 

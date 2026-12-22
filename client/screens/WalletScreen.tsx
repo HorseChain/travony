@@ -11,6 +11,7 @@ import * as WebBrowser from "expo-web-browser";
 
 import { ThemedText } from "@/components/ThemedText";
 import { Card } from "@/components/Card";
+import { CardTopUp } from "@/components/CardTopUp";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
@@ -203,6 +204,9 @@ export default function WalletScreen() {
         </View>
         ) : null}
       </View>
+
+      {/* Card: save one and add money from it */}
+      <CardTopUp />
 
       {/* TV watch-to-earn credits */}
       <Card style={styles.tvCreditsCard}>

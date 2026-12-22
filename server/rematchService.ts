@@ -120,6 +120,11 @@ export async function initiateRematch(
       })
       .where(eq(rides.id, cancelledRideId));
 
+    if (ride.paymentMethod === "card") {
+      const { moveRideHolds } = await import("./riderCard");
+      await moveRideHolds(cancelledRideId, newRide.id).catch((e) => console.error("[card] moving hold on rematch failed:", e?.message || e));
+    }
+
     console.log(`Rematch initiated: ${cancelledRideId} -> ${newRide.id} (attempt ${currentRematchCount + 1})`);
 
     return {

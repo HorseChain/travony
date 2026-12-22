@@ -12,6 +12,9 @@
  * "hrs" turns on the in-app HRS economy (balances, live earnings, ride rewards,
  * deposits into the wallet, withdrawals). It is separate from "crypto" (USDT).
  *
+ * "seatSlicing" turns on the real-time seat-slicing engine (riders board vehicles
+ * that are already moving), its simulator, worker and /api/seat routes.
+ *
  * "crypto" covers every token / on-chain behavior: Polygon ride recording, USDT
  * and HRS payment choices, USDT withdrawals. Off by default — Travony settles
  * only in fiat / local currency against real completed rides.
@@ -24,6 +27,7 @@ export const SWITCHABLE_FEATURES = [
   "nameYourFare",
   "crypto",
   "hrs",
+  "seatSlicing",
 ] as const;
 
 export type ServerFeature = (typeof SWITCHABLE_FEATURES)[number];

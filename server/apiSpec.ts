@@ -1514,29 +1514,6 @@ Keys carry granular scopes (\`resource:action\`): \`fleet:read\`, \`fleet:write\
         },
       },
     },
-    "/wallet/topup": {
-      post: {
-        tags: ["Wallet & Payments"],
-        summary: "Top up user wallet",
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                required: ["amount", "currency"],
-                properties: {
-                  amount: { type: "number", example: 100 },
-                  currency: { type: "string", example: "AED" },
-                  paymentMethod: { type: "string", enum: ["card", "usdt"] },
-                },
-              },
-            },
-          },
-        },
-        responses: { "200": { description: "Top-up initiated" } },
-      },
-    },
     "/drivers/{driverId}/withdraw": {
       post: {
         tags: ["Wallet & Payments"],

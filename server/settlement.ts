@@ -19,7 +19,8 @@
  */
 import { randomUUID } from "crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { db } from "./db";
+import { AsyncLocalStorage } from "async_hooks";
+import { db, pool } from "./db";
 import {
   rides, rideSettlements, ledgerEntries, payments, walletTransactions, platformLedger,
   agentBookings, tripQuotes, settlementConfig, users, corridors, corridorBudgetEntries,
@@ -28,6 +29,7 @@ import { getRegionByCode } from "./regionService";
 import { canonicalJson, signCanonicalString } from "./agentGateway";
 import { sha3Hex, getActiveSigner } from "./pqcSigner";
 import { peekVoucher, settleVoucherInTx, releaseCancelledVoucherHolds } from "./vouchers";
+import { captureForRide, releaseStaleHolds } from "./riderCard";
 
 export const FEE_CAP_BPS = 1000; // 10% protocol fee cap
 export const PARTNER_COMMISSION_BPS = 500; // 5% to the AI / developer partner
@@ -195,11 +197,42 @@ export type SettleResult =
 
 class PaymentPending extends Error {}
 
+// ---------------------------------------------------------------------------
+// One money operation per ride at a time (settlement, card capture, paying an unpaid ride).
+// A session advisory lock on a dedicated connection spans the Stripe call and the DB transaction,
+// so two requests can never take two card payments for the same ride. Re-entrant per async chain.
+// ---------------------------------------------------------------------------
+const heldRideLocks = new AsyncLocalStorage<Set<string>>();
+export async function withRideMoneyLock<T>(rideId: string, fn: () => Promise<T>): Promise<T> {
+  const held = heldRideLocks.getStore();
+  if (held?.has(rideId)) return fn();
+  const key = `ride-money:${rideId}`;
+  const client = await pool.connect();
+  try {
+    await client.query("SELECT pg_advisory_lock(hashtext($1))", [key]);
+    try {
+      return await heldRideLocks.run(new Set([...(held ?? []), rideId]), fn);
+    } finally {
+      await client.query("SELECT pg_advisory_unlock(hashtext($1))", [key]).catch(() => undefined);
+    }
+  } finally {
+    client.release();
+  }
+}
+
+let postHooksEnabled = true;
+/** Tests switch receipt emails, invoices and other post-settlement hooks off; production always runs them. */
+export function setSettlementHooks(on: boolean) { postHooksEnabled = on; }
+
 export function settlementKey(rideId: string): string {
   return `settle:${rideId}`;
 }
 
 export async function settleRide(rideId: string, opts: { source?: string; runHooks?: boolean } = {}): Promise<SettleResult> {
+  return withRideMoneyLock(rideId, () => settleRideLocked(rideId, opts));
+}
+
+async function settleRideLocked(rideId: string, opts: { source?: string; runHooks?: boolean }): Promise<SettleResult> {
   const [ride] = await db.select().from(rides).where(eq(rides.id, rideId)).limit(1);
   if (!ride) return { status: "skipped", reason: "ride_not_found" };
   if (ride.status !== "completed") return { status: "skipped", reason: "not_completed" };
@@ -252,6 +285,33 @@ export async function settleRide(rideId: string, opts: { source?: string; runHoo
   const completedAt = ride.completedAt ? new Date(ride.completedAt) : new Date();
 
   const signer = getActiveSigner(); // throws if PQC signing is unavailable → nothing is settled
+  const riderPaysMinor = split.grossMinor - voucherMinor;
+
+  // A pending payments row is the ride's "unpaid" marker; it becomes the completed row on success.
+  const recordPending = () => db.execute(sql`
+    INSERT INTO payments (id, ride_id, user_id, amount, method, status)
+    SELECT ${randomUUID()}, ${ride.id}, ${ride.customerId}, ${minorToDecimal(riderPaysMinor)}::numeric, ${paymentMethod}::payment_method, 'pending'
+    WHERE NOT EXISTS (SELECT 1 FROM payments WHERE ride_id = ${ride.id})`);
+
+  // Card: take the money from the hold BEFORE any wallet moves. The driver is credited only
+  // after Stripe confirms the capture; a declined or expired hold leaves the ride unpaid.
+  let cardPaymentIntentId: string | null = null;
+  if (paymentMethod === "card" && riderPaysMinor > 0) {
+    const [already] = await db.select({ id: rideSettlements.id }).from(rideSettlements).where(eq(rideSettlements.rideId, ride.id)).limit(1);
+    if (already) return { status: "already_settled" };
+    const cap = await captureForRide(ride.id, riderPaysMinor, currency); // network trouble throws → retried later
+    if (!cap.ok) {
+      await recordPending();
+      import("./notificationService").then((m) => m.notifyUser({
+        userId: ride.customerId, kind: "card_payment_failed", title: "Your card payment did not go through",
+        body: `${cap.message} Open the trip to pay ${currency} ${minorToDecimal(riderPaysMinor)} by wallet or another card.`,
+        urgency: "high", dedupeKey: `card:${ride.id}:unpaid`, dedupeWindowHours: 24, data: { rideId: ride.id },
+      })).catch(() => undefined);
+      console.warn(`[Settlement] ride ${ride.id.slice(0, 8)} card payment failed (${cap.reason}); left unpaid`);
+      return { status: "payment_pending" };
+    }
+    cardPaymentIntentId = cap.paymentIntentId;
+  }
 
   let outcome: { seq: number; hash: string } | null = null;
   try {
@@ -296,8 +356,9 @@ export async function settleRide(rideId: string, opts: { source?: string; runHoo
 
       // 3. Driver side. Earnings credit the VEHICLE wallet (the economic actor);
       // legacy rides with no vehicle fall back to the driver wallet.
-      const creditsDriver = paymentMethod === "wallet" || paymentMethod === "usdt" || paymentMethod === "hrs";
-      // cash/card: driver collected the fare (less any sponsor discount, which the pool pays back) and owes the fee
+      // Card reaches this point only after a confirmed Stripe capture, so the platform holds the money.
+      const creditsDriver = paymentMethod === "wallet" || paymentMethod === "card" || paymentMethod === "usdt" || paymentMethod === "hrs";
+      // cash: driver collected the fare (less any sponsor discount, which the pool pays back) and owes the fee
       const baseDelta = creditsDriver ? driverShare : minorToDecimal(voucherMinor - toMinor(totalFee));
       // Founding Driver Guarantee top-up is paid by the platform on every payment method.
       const walletDelta = topupMinor > 0 ? minorToDecimal(toMinor(baseDelta) + topupMinor) : baseDelta;
@@ -372,10 +433,17 @@ export async function settleRide(rideId: string, opts: { source?: string; runHoo
       }
 
       // 5. Payment record + the split stored on the ride.
-      await tx.insert(payments).values({
-        id: randomUUID(), rideId: ride.id, userId: ride.customerId, amount: minorToDecimal(split.grossMinor - voucherMinor),
-        method: paymentMethod as any, status: paymentStatus,
-      } as any);
+      // An earlier "unpaid" row (short wallet, failed card) becomes the paid row; otherwise insert one.
+      const paidRow = await tx.update(payments).set({
+        amount: minorToDecimal(riderPaysMinor), method: paymentMethod as any, status: paymentStatus, stripePaymentId: cardPaymentIntentId,
+      } as any).where(and(eq(payments.rideId, ride.id), eq(payments.status, "pending"))).returning({ id: payments.id });
+      if (paidRow.length === 0) {
+        await tx.insert(payments).values({
+          id: randomUUID(), rideId: ride.id, userId: ride.customerId, amount: minorToDecimal(riderPaysMinor),
+          method: paymentMethod as any, status: paymentStatus, stripePaymentId: cardPaymentIntentId,
+        } as any);
+      }
+      await tx.update(rides).set({ paymentStatus: "paid" } as any).where(eq(rides.id, ride.id));
       await tx.update(rides).set({
         platformFee, driverEarnings: minorToDecimal(split.driverMinor + topupMinor),
         partnerKeyId, partnerPayout: minorToDecimal(split.partnerMinor), updatedAt: new Date(),
@@ -399,20 +467,27 @@ export async function settleRide(rideId: string, opts: { source?: string; runHoo
   } catch (err) {
     if (err instanceof PaymentPending) {
       // Not enough wallet balance: legacy behaviour — record a pending payment, move no money.
-      await db.execute(sql`
-        INSERT INTO payments (id, ride_id, user_id, amount, method, status)
-        SELECT ${randomUUID()}, ${ride.id}, ${ride.customerId}, ${minorToDecimal(split.grossMinor - voucherMinor)}::numeric, ${paymentMethod}::payment_method, 'pending'
-        WHERE NOT EXISTS (SELECT 1 FROM payments WHERE ride_id = ${ride.id})`);
+      await recordPending();
       return { status: "payment_pending" };
     }
     throw err;
   }
 
-  if (!outcome) return { status: "already_settled" };
+  if (!outcome) {
+    // Should not happen under the ride lock, but never keep a second card payment for a paid ride.
+    if (cardPaymentIntentId) {
+      const [paid] = await db.select({ pi: payments.stripePaymentId }).from(payments).where(and(eq(payments.rideId, ride.id), eq(payments.status, "completed"))).limit(1);
+      if (paid?.pi !== cardPaymentIntentId) {
+        const { refundCardPaymentByIntent } = await import("./riderCard");
+        await refundCardPaymentByIntent(cardPaymentIntentId, "ride_already_paid").catch((e) => console.error("[Settlement] duplicate card refund failed:", e?.message || e));
+      }
+    }
+    return { status: "already_settled" };
+  }
 
   import("./tripKernel").then((m) => m.syncTripStateSoon(ride.id)).catch(() => {});
   console.log(`[Settlement] ride ${ride.id.slice(0, 8)} settled via ${opts.source || "unknown"}: gross ${gross} ${currency} → driver ${driverShare} / partner ${minorToDecimal(split.partnerMinor)} / platform ${platformFee}; ledger #${outcome.seq}`);
-  if (opts.runHooks !== false) {
+  if (opts.runHooks !== false && postHooksEnabled) {
     runPostSettlementHooks(ride.id, split).catch((e) => console.error("[Settlement] post hooks error:", e?.message || e));
   }
   return { status: "settled", split, ledgerSeq: outcome.seq, ledgerHash: outcome.hash };
@@ -469,6 +544,7 @@ export async function reconcileUnsettledRides(limit = 25): Promise<number> {
   let done = 0;
   try {
     await releaseCancelledVoucherHolds().catch((e) => console.error("[Vouchers] release sweep failed:", e?.message || e));
+    await releaseStaleHolds().catch((e) => console.error("[card] hold release sweep failed:", e?.message || e));
     // Only rides completed after the engine took over, with no settlement and no
     // payment row (a payment row means the legacy path or a pending wallet payment
     // already handled it) — so nothing is ever settled twice.

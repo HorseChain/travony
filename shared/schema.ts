@@ -22,7 +22,8 @@ export const transactionTypeEnum = pgEnum("transaction_type", [
   "ride_fare_debit",
   "tip",
   "coin_purchase",
-  "reward_cashout"
+  "reward_cashout",
+  "squad_credit"
 ]);
 export const transactionStatusEnum = pgEnum("transaction_status", ["pending", "completed", "failed", "cancelled"]);
 export const payoutStatusEnum = pgEnum("payout_status", ["pending", "processing", "completed", "failed"]);
@@ -54,6 +55,10 @@ export const users = pgTable("users", {
   role: userRoleEnum("role").default("customer").notNull(),
   isGuest: boolean("is_guest").default(false),
   stripeCustomerId: text("stripe_customer_id"),
+  // Saved rider card: only Stripe's payment-method id plus brand/last 4 for display. Card numbers never touch us.
+  cardPaymentMethodId: text("card_payment_method_id"),
+  cardBrand: text("card_brand"),
+  cardLast4: text("card_last4"),
   walletBalance: decimal("wallet_balance", { precision: 12, scale: 2 }).default("0.00"),
   regionCode: text("region_code").default("AE"),
   preferredLanguage: text("preferred_language").default("en"),
@@ -605,6 +610,9 @@ export const insertUserSchema = createInsertSchema(users).omit({
   createdAt: true,
   updatedAt: true,
   stripeCustomerId: true,
+  cardPaymentMethodId: true,
+  cardBrand: true,
+  cardLast4: true,
   walletBalance: true,
   isGuest: true,
   avatar: true,
@@ -3263,3 +3271,157 @@ export const fareGuardianDecisions = pgTable("fare_guardian_decisions", {
   reasons: jsonb("reasons").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+
+// ---------------------------------------------------------------------------
+// Seat slicing: riders board vehicles that are already moving (switch `seatSlicing`)
+// ---------------------------------------------------------------------------
+export const seatNodes = pgTable("seat_nodes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  lat: decimal("lat", { precision: 10, scale: 7 }).notNull(),
+  lng: decimal("lng", { precision: 10, scale: 7 }).notNull(),
+  h3Cell: varchar("h3_cell", { length: 20 }).notNull(), // resolution 9
+  hasScooterDock: boolean("has_scooter_dock").notNull().default(false),
+  shadedWaiting: boolean("shaded_waiting").notNull().default(false),
+  maxDwellSec: integer("max_dwell_sec").notNull().default(90),
+  isSimulated: boolean("is_simulated").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("seat_nodes_h3_idx").on(t.h3Cell)]);
+export type SeatNode = typeof seatNodes.$inferSelect;
+
+export const seatStreams = pgTable("seat_streams", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  driverId: varchar("driver_id"), // null for simulated vehicles
+  vehicleId: varchar("vehicle_id"), // the car that earns the fares (real streams only)
+  isSimulated: boolean("is_simulated").notNull().default(false),
+  fleetLicenseVerified: boolean("fleet_license_verified").notNull().default(false),
+  vehicleType: text("vehicle_type").notNull().default("EV_SEDAN"), // EV_SEDAN | EV_VAN | AUTONOMOUS_POD
+  totalSeats: integer("total_seats").notNull().default(4),
+  availableSeats: integer("available_seats").notNull().default(4), // physically free right now
+  virtualFreeSeats: integer("virtual_free_seats").notNull().default(0), // SEAT_FREED_SOON, not yet empty
+  currentLat: decimal("current_lat", { precision: 10, scale: 7 }).notNull(),
+  currentLng: decimal("current_lng", { precision: 10, scale: 7 }).notNull(),
+  headingDeg: integer("heading_deg").notNull().default(0),
+  speedKmh: integer("speed_kmh").notNull().default(40),
+  destLat: decimal("dest_lat", { precision: 10, scale: 7 }).notNull(),
+  destLng: decimal("dest_lng", { precision: 10, scale: 7 }).notNull(),
+  destName: text("dest_name"),
+  routeName: text("route_name"),
+  routeSource: text("route_source").notNull().default("simulated"), // simulated | osrm | straight_line
+  polyline: jsonb("polyline").notNull().$type<Array<[number, number]>>(), // [lat,lng] points
+  h3Corridor: jsonb("h3_corridor").notNull().$type<string[]>(), // resolution 8 cells
+  genderFilter: text("gender_filter").notNull().default("ANY"), // ANY | WOMEN_ONLY
+  maxDetourBudgetSec: integer("max_detour_budget_sec").notNull().default(180),
+  detourUsedSec: integer("detour_used_sec").notNull().default(0),
+  progressM: integer("progress_m").notNull().default(0), // metres travelled along polyline at progressAt
+  progressAt: timestamp("progress_at").defaultNow().notNull(),
+  status: text("status").notNull().default("STREAMING"), // STREAMING | FULL | COMPLETED
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("seat_streams_status_idx").on(t.status),
+  uniqueIndex("seat_streams_driver_live").on(t.driverId).where(sql`driver_id IS NOT NULL AND status <> 'COMPLETED'`),
+]);
+export type SeatStream = typeof seatStreams.$inferSelect;
+
+export const seatIntents = pgTable("seat_intents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  riderId: varchar("rider_id").references(() => users.id).notNull(),
+  originLat: decimal("origin_lat", { precision: 10, scale: 7 }).notNull(),
+  originLng: decimal("origin_lng", { precision: 10, scale: 7 }).notNull(),
+  destLat: decimal("dest_lat", { precision: 10, scale: 7 }).notNull(),
+  destLng: decimal("dest_lng", { precision: 10, scale: 7 }).notNull(),
+  seatsNeeded: integer("seats_needed").notNull().default(1),
+  constraints: jsonb("constraints").notNull(),
+  ambientContext: jsonb("ambient_context").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const seatBookings = pgTable("seat_bookings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  streamId: varchar("stream_id").references(() => seatStreams.id).notNull(),
+  riderId: varchar("rider_id").references(() => users.id).notNull(),
+  intentId: varchar("intent_id").references(() => seatIntents.id).notNull(),
+  seatsCount: integer("seats_count").notNull().default(1),
+  leg1: jsonb("leg_1_feeder").notNull(),
+  pickupNodeId: varchar("pickup_node_id").references(() => seatNodes.id).notNull(),
+  dropoffNodeId: varchar("dropoff_node_id").references(() => seatNodes.id).notNull(),
+  pickupAlongM: integer("pickup_along_m").notNull(),
+  dropoffAlongM: integer("dropoff_along_m").notNull(),
+  estimatedPickupAt: timestamp("estimated_pickup_at").notNull(),
+  estimatedDropoffAt: timestamp("estimated_dropoff_at").notNull(),
+  riderArriveAt: timestamp("rider_arrive_at").notNull(),
+  seatIndexes: jsonb("seat_indexes").notNull().$type<number[]>(),
+  leg3: jsonb("leg_3_last_mile").notNull(),
+  addedDetourSec: integer("added_detour_sec").notNull().default(0),
+  fareAed: decimal("fare_aed", { precision: 10, scale: 2 }).notNull(),
+  penaltyFeeAed: decimal("penalty_fee_aed", { precision: 10, scale: 2 }).notNull().default("0.00"),
+  handshakeColorHex: varchar("handshake_color_hex", { length: 7 }).notNull(),
+  bleBeaconUuid: varchar("ble_beacon_uuid", { length: 40 }).notNull(),
+  transferInsured: boolean("transfer_insured").notNull().default(false),
+  status: text("status").notNull().default("CONFIRMED"), // CONFIRMED | ONBOARD | COMPLETED | RELEASED | CANCELLED
+  riderLat: decimal("rider_lat", { precision: 10, scale: 7 }),
+  riderLng: decimal("rider_lng", { precision: 10, scale: 7 }),
+  riderPositionAt: timestamp("rider_position_at"),
+  rebookedFromId: varchar("rebooked_from_id"),
+  rebookedToId: varchar("rebooked_to_id"),
+  seatFreedSoonAt: timestamp("seat_freed_soon_at"),
+  squadToken: varchar("squad_token", { length: 64 }),
+  squadExpiresAt: timestamp("squad_expires_at"),
+  squadParentId: varchar("squad_parent_id"),
+  squadJoinedBookingId: varchar("squad_joined_booking_id"),
+  squadCreditClaimedAt: timestamp("squad_credit_claimed_at"),
+  squadCreditAed: decimal("squad_credit_aed", { precision: 10, scale: 2 }),
+  onboardAt: timestamp("onboard_at"),
+  completedAt: timestamp("completed_at"),
+  releasedAt: timestamp("released_at"),
+  // Money: "wallet" is charged and the driver paid by the settlement engine when the seat completes;
+  // "cash" is paid to the driver in the vehicle (the platform fee is then deducted from the driver wallet).
+  paymentMethod: text("payment_method").notNull().default("cash"),
+  rideId: varchar("ride_id"), // the completed `rides` row the settlement engine settled (real vehicles only)
+  settledAt: timestamp("settled_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("seat_bookings_stream_idx").on(t.streamId, t.status),
+  index("seat_bookings_rider_idx").on(t.riderId, t.status),
+  uniqueIndex("seat_bookings_squad_token").on(t.squadToken),
+]);
+export type SeatBooking = typeof seatBookings.$inferSelect;
+
+export const seatEvents = pgTable("seat_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  streamId: varchar("stream_id"),
+  bookingId: varchar("booking_id"),
+  kind: text("kind").notNull(), // SEAT_FREED_SOON | TRANSFER_RELEASED | AUTO_REBOOKED | NO_ALTERNATIVE | HANDSHAKE | SQUAD_JOINED | SQUAD_CREDIT | ...
+  detail: jsonb("detail"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("seat_events_stream_idx").on(t.streamId, t.createdAt), index("seat_events_booking_idx").on(t.bookingId)]);
+
+
+// Rider card payments (Stripe). One row per PaymentIntent we create: a ride or seat hold
+// (manual capture, taken by the settlement engine at completion), a wallet top-up, or a tip.
+// Amounts are in minor units and always set by the server, never by the client.
+export const cardPayments = pgTable("card_payments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  purpose: text("purpose").notNull(), // ride_hold | seat_hold | topup | tip
+  rideId: varchar("ride_id"),
+  seatBookingId: varchar("seat_booking_id"),
+  paymentIntentId: text("payment_intent_id").notNull().unique(),
+  currency: text("currency").notNull(),
+  amountMinor: integer("amount_minor").notNull(),
+  capturedMinor: integer("captured_minor"),
+  status: text("status").notNull(), // pending | authorized | captured | succeeded | released | failed
+  cardBrand: text("card_brand"),
+  cardLast4: text("card_last4"),
+  creditedAt: timestamp("credited_at"), // top-up / tip credited (exactly once)
+  failureMessage: text("failure_message"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("card_payments_ride_idx").on(t.rideId),
+  index("card_payments_seat_idx").on(t.seatBookingId),
+  index("card_payments_user_idx").on(t.userId, t.purpose),
+]);
+export type CardPayment = typeof cardPayments.$inferSelect;

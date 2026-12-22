@@ -360,8 +360,20 @@
     if (!token) { renderMe(); return Promise.resolve(); }
     return api("/api/auth/me").then(function (d) { me = d && d.user ? d.user : null; if (!me) setToken(""); })
       .catch(function (e) { if (e.status === 401 || e.status === 403) setToken(""); me = null; })
-      .then(function () { renderMe(); if (me) { loadHistory(); loadCurrent(); loadHrs(); } });
+      .then(function () { renderMe(); if (me) { loadHistory(); loadCurrent(); loadHrs(); loadCard(); } });
   }
+  /* ---------- Saved card (Stripe collects it on its own page; we only see brand + last 4) ---------- */
+  var cardInfo = { available: false, card: null, topupCurrency: "AED" };
+  function loadCard() {
+    return api("/api/payments/card").then(function (d) { cardInfo = d || cardInfo; return cardInfo; }).catch(function () { return cardInfo; });
+  }
+  function addCard(btn) {
+    if (btn) setLoading(btn, true, "Opening…");
+    api("/api/payments/card/setup", { method: "POST", body: JSON.stringify({ client: "web" }) })
+      .then(function (d) { location.href = d.url; })
+      .catch(function (e) { if (btn) setLoading(btn, false); toast(e.message); });
+  }
+  function cardShort() { return cardInfo.card ? "Card •••• " + cardInfo.card.last4 : "Add card"; }
   /* ---------- HRS balance (shown only when the server has HRS switched on) ---------- */
   function loadHrs() {
     var box = $("hrsBox");
@@ -380,6 +392,13 @@
     if (g === "success" && qp.get("token")) { setToken(qp.get("token")); toast(qp.get("isNewUser") === "1" ? "Welcome to Travony. Your account is ready." : "Welcome back."); }
     else if (g === "error") toast(qp.get("message") || "Google sign-in didn't finish. Please try again.");
     ["gauth", "token", "isNewUser", "message"].forEach(function (k) { qp.delete(k); });
+    var rest = qp.toString(); history_replace(location.pathname + (rest ? "?" + rest : ""));
+  })();
+  (function handleCardReturn() {
+    var qp = new URLSearchParams(location.search), c = qp.get("card");
+    if (!c) return;
+    toast(c === "added" ? "Card saved. Pick Card when you book." : c === "cancelled" ? "No card was added." : "The card was not saved. Please try again.");
+    qp.delete("card");
     var rest = qp.toString(); history_replace(location.pathname + (rest ? "?" + rest : ""));
   })();
   function history_replace(u) { window.history.replaceState({}, "", u); }
@@ -468,6 +487,7 @@
       case "wallet": {
         var w = el("div", "pad"); w.appendChild(el("div", "big", money(c.currency, parseFloat(c.balance)))); w.appendChild(el("div", "meta", "Wallet balance")); card.appendChild(w);
         (c.transactions || []).slice(0, 3).forEach(function (t) { var d = el("div", "est"); d.appendChild(el("span", "meta", t.description || t.type)); d.appendChild(el("b", null, money(t.currency, parseFloat(t.amount)))); card.appendChild(d); });
+        if (c.cardAvailable) walletCardActions(c, card, w);
         return card;
       }
       case "rides":
@@ -478,6 +498,8 @@
         var rw = el("div", "pad"); rw.appendChild(el("div", "big", c.coins + " coins")); rw.appendChild(el("div", "meta", c.diamonds + " diamonds · day " + c.streakDay + " streak")); card.appendChild(rw); return card;
       }
       case "live_ride": return rideStatusCard(c.rideId, card);
+      case "seat_relay": return seatRelayCard(c, card);
+      case "seat_trip": card.appendChild(seatTripBody(c.bookingId, card)); return card;
       case "action": {
         var map = { open_wallet: "Wallet", open_trips: "My trips", open_live: "Live", go_live: "Go live", open_rewards: "Rewards", open_settings: "Settings", open_help: "Help" };
         var ac = el("div", "actions"); var b = el("button", "btn p", c.label || map[c.action] || "Open"); b.type = "button";
@@ -486,6 +508,31 @@
       }
       default: return null;
     }
+  }
+  function walletCardActions(c, card, balanceBox) {
+    var a = el("div", "actions"); var note = el("div", "meta"); note.hidden = true;
+    var saved = c.savedCard || cardInfo.card;
+    if (!saved) {
+      var add = el("button", "btn", "Add a card"); add.type = "button"; add.onclick = function () { addCard(add); }; a.appendChild(add);
+    } else {
+      a.appendChild(el("div", "meta", "Top up from " + (saved.label || "card •••• " + saved.last4)));
+      var seg = el("div", "seg");
+      [25, 50, 100].forEach(function (amt) {
+        var b = el("button", null, "+" + money(c.currency, amt)); b.type = "button";
+        b.onclick = function () {
+          if (b.disabled) return; setLoading(b, true, "Adding…");
+          api("/api/payments/card/topup", { method: "POST", body: JSON.stringify({ amount: amt, requestId: Date.now() + "-" + Math.random().toString(36).slice(2, 10) }) })
+            .then(function (r) {
+              setLoading(b, false);
+              if (r.balance) balanceBox.firstChild.textContent = money(c.currency, parseFloat(r.balance));
+              note.textContent = r.status === "credited" ? "Added from " + r.paidWith + "." : "Your bank is still confirming. It will show here soon."; note.hidden = false;
+            }).catch(function (e) { setLoading(b, false); note.textContent = e.message; note.hidden = false; });
+        };
+        seg.appendChild(b);
+      });
+      a.appendChild(seg);
+    }
+    a.appendChild(note); card.appendChild(a);
   }
   function bookingCard(c, card) {
     var pay = "cash", canWallet = c.walletBalance >= c.fare;
@@ -498,12 +545,20 @@
     var r2 = el("div", "route to"); r2.appendChild(el("i")); r2.appendChild(el("span", null, c.dropoff.address)); p.appendChild(r2);
     card.appendChild(p);
     var a = el("div", "actions"); var seg = el("div", "seg");
-    ["cash", "wallet"].forEach(function (m) {
-      var b = el("button", null, m === "cash" ? "Cash" : (canWallet ? "Wallet" : "Wallet: low balance")); b.type = "button"; b.setAttribute("aria-pressed", m === pay ? "true" : "false");
+    var hasCard = !!(c.savedCard || cardInfo.card);
+    (c.cardAvailable ? ["cash", "wallet", "card"] : ["cash", "wallet"]).forEach(function (m) {
+      var label = m === "cash" ? "Cash" : m === "wallet" ? (canWallet ? "Wallet" : "Wallet: low balance") : (hasCard ? "Card •••• " + (c.savedCard || cardInfo.card).last4 : "Add card");
+      var b = el("button", null, label); b.type = "button"; b.setAttribute("aria-pressed", m === pay ? "true" : "false");
       if (m === "wallet" && !canWallet) b.disabled = true;
-      b.onclick = function () { pay = m; var all = seg.children; for (var i = 0; i < all.length; i++) all[i].setAttribute("aria-pressed", all[i] === b ? "true" : "false"); };
+      b.onclick = function () {
+        // No card yet: Stripe's page collects it, then the rider comes back here.
+        if (m === "card" && !hasCard) return addCard(b);
+        pay = m; var all = seg.children; for (var i = 0; i < all.length; i++) all[i].setAttribute("aria-pressed", all[i] === b ? "true" : "false");
+        cardNote.hidden = m !== "card";
+      };
       seg.appendChild(b);
     });
+    var cardNote = el("div", "meta", "We hold the fare on your card now and take it when the ride ends."); cardNote.hidden = true;
     var no = el("button", "btn", "Not now"); no.type = "button";
     var ok = el("button", "btn p", "Confirm Ride"); ok.type = "button";
     var err = el("div", "err"); err.hidden = true;
@@ -520,7 +575,7 @@
           card.textContent = ""; card.appendChild(rideStatusBody(id)); loadCurrent();
         }).catch(function (e) { setLoading(ok, false); err.textContent = e.message; err.hidden = false; });
     };
-    a.appendChild(seg); a.appendChild(no); a.appendChild(ok); card.appendChild(a); card.appendChild(err);
+    a.appendChild(seg); a.appendChild(cardNote); a.appendChild(no); a.appendChild(ok); card.appendChild(a); card.appendChild(err);
     /* A spoken "yes" presses this very Confirm button — one booking path only. */
     latestBooking = {
       ok: ok, no: no,
@@ -530,6 +585,142 @@
       }
     };
     return card;
+  }
+
+  /* ---------- Smart Relay: a seat on a vehicle that is already moving ---------- */
+  var SEAT_GUARD = { heat: "It is hot, so walking only and short distances.", weather: "The weather is not clear, so walking only and short distances.", luggage: "With luggage, walking only and short distances." };
+  function seatMins(sec) { return Math.max(1, Math.round(sec / 60)); }
+  function seatClock(sec) { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ":" + ("0" + (sec % 60)).slice(-2); }
+  function seatMode(m) { return m === "E_SCOOTER" ? "Scooter" : "Walk"; }
+  function seatRelayCard(c, card) {
+    var idx = 0, pay = "cash", born = Date.now(), timer = null, done = false;
+    var head = el("div", "pad"); var fare = el("div", "big"); var meta = el("div", "meta"); head.appendChild(fare); head.appendChild(meta); card.appendChild(head);
+    var notes = el("div", "pad"); card.appendChild(notes);
+    var steps = el("div", "pad"); card.appendChild(steps);
+    var pick = el("div", "actions"); card.appendChild(pick);
+    var seg = el("div", "seg");
+    var ok = el("button", "btn p", "Book this seat"); ok.type = "button";
+    var no = el("button", "btn", "Not now"); no.type = "button";
+    var err = el("div", "err"); err.hidden = true;
+    function opt() { return c.options[idx]; }
+    function walletOk() { return opt().simulated || c.walletBalance + 0.0001 >= opt().fareAed; }
+    function paint() {
+      var o = opt(); if (pay === "wallet" && !walletOk()) pay = "cash";
+      fare.textContent = "AED " + o.fareAed.toFixed(2);
+      meta.textContent = "Smart Relay · about " + seatMins(o.doorToDoorSec) + " min door to door · one fare";
+      notes.textContent = "";
+      if (c.squadToken) notes.appendChild(el("div", "meta", "A friend invited you. You both get 20% back when the trip ends (up to AED 10)."));
+      if (o.simulated) notes.appendChild(el("div", "meta", "Demo vehicle. No driver is on the way and nothing is charged."));
+      if (c.guardrail) notes.appendChild(el("div", "meta", SEAT_GUARD[c.guardrail.reason] || "Walking only, for safety."));
+      notes.hidden = !notes.childNodes.length;
+      steps.textContent = "";
+      var left = Math.max(0, o.vehicleInSec - (Date.now() - born) / 1000);
+      var lines = [seatMode(o.leg1.mode) + " " + seatMins(o.leg1.sec) + " min to " + o.pickupName, left > 0 ? "Vehicle reaches the bay in " + seatClock(left) : "Vehicle is at the bay now", "Ride " + seatMins(o.rideSec) + " min to " + o.dropoffName];
+      if (o.leg3.sec >= 30) lines.push(seatMode(o.leg3.mode) + " " + seatMins(o.leg3.sec) + " min to your destination");
+      lines.forEach(function (t) { var r = el("div", "route"); r.appendChild(el("i")); r.appendChild(el("span", null, t)); steps.appendChild(r); });
+      pick.textContent = "";
+      if (c.options.length > 1) {
+        var alts = el("div", "seg");
+        c.options.forEach(function (a, i) {
+          var b = el("button", null, (i === 0 ? "Best · " : "") + "AED " + a.fareAed.toFixed(2)); b.type = "button"; b.setAttribute("aria-pressed", i === idx ? "true" : "false");
+          b.onclick = function () { idx = i; err.hidden = true; paint(); }; alts.appendChild(b);
+        });
+        pick.appendChild(alts);
+      }
+      seg.textContent = "";
+      if (!o.simulated) {
+        (cardInfo.available ? ["cash", "wallet", "card"] : ["cash", "wallet"]).forEach(function (m) {
+          var b = el("button", null, m === "cash" ? "Cash to driver" : m === "card" ? cardShort() : (walletOk() ? "Wallet · AED " + c.walletBalance.toFixed(2) : "Wallet: low balance")); b.type = "button"; b.setAttribute("aria-pressed", m === pay ? "true" : "false");
+          if (m === "wallet" && !walletOk()) b.disabled = true;
+          b.onclick = function () { if (m === "card" && !cardInfo.card) return addCard(b); pay = m; paint(); }; seg.appendChild(b);
+        });
+        pick.appendChild(seg);
+      }
+      pick.appendChild(no); pick.appendChild(ok); pick.appendChild(err);
+    }
+    timer = setInterval(function () { if (done || !document.body.contains(card)) { clearInterval(timer); return; } paint(); }, 5000);
+    no.onclick = function () { done = true; pick.remove(); steps.remove(); card.appendChild(el("div", "pad meta", "No problem. Just ask when you're ready.")); };
+    ok.onclick = function () {
+      if (ok.disabled) return; setLoading(ok, true, "Holding your seat..."); err.hidden = true;
+      var o = opt();
+      var req = c.squadToken
+        ? api("/api/seat/squad/join", { method: "POST", body: JSON.stringify({ token: c.squadToken, intent: c.request, paymentMethod: pay }) })
+        : api("/api/seat/bookings", { method: "POST", body: JSON.stringify({ intent: c.request, quotedFareAed: o.fareAed, choice: { streamId: o.streamId, pickupNodeId: o.pickupNodeId, dropoffNodeId: o.dropoffNodeId }, paymentMethod: pay }) });
+      req.then(function (b) { done = true; card.textContent = ""; card.appendChild(seatTripBody(b.booking_id, card)); })
+        .catch(function (e) {
+          setLoading(ok, false);
+          var code = e.data && e.data.code;
+          if (code === "insufficient_wallet") { pay = "cash"; paint(); err.textContent = "Your wallet is below the fare. Top up, or pay cash to the driver."; }
+          else if (code === "fare_changed" || code === "no_longer_available") err.textContent = "That seat just changed. Ask me again and I will check.";
+          else err.textContent = e.message;
+          err.hidden = false;
+        });
+    };
+    paint(); return card;
+  }
+  /* A finished ride that is still unpaid: pay now by wallet or the saved card (server re-checks everything). */
+  function payUnpaidButtons(rideId, walletOk, saved, into, after) {
+    function go(btn, method) {
+      setLoading(btn, true, "Paying…");
+      api("/api/rides/" + rideId + "/pay", { method: "POST", body: JSON.stringify({ method: method }) })
+        .then(function () { toast("Paid. Thank you."); after(); })
+        .catch(function (e) { setLoading(btn, false); toast(e.message); });
+    }
+    if (walletOk) { var w = el("button", "btn", "Pay from wallet"); w.type = "button"; w.onclick = function () { go(w, "wallet"); }; into.appendChild(w); }
+    if (saved && cardInfo.available) { var cb = el("button", "btn", "Pay with card •••• " + saved.last4); cb.type = "button"; cb.onclick = function () { go(cb, "card"); }; into.appendChild(cb); }
+  }
+  function seatTripBody(id, card) {
+    var wrap = el("div", "pad"); var big = el("div", "big", "Loading your seat..."); var sub = el("div", "meta"); wrap.appendChild(big); wrap.appendChild(sub);
+    var extra = el("div"); extra.style.cssText = "display:flex;flex-direction:column;gap:12px;margin-top:12px"; wrap.appendChild(extra);
+    var stop = false;
+    function load() {
+      if (stop || !document.body.contains(wrap)) return;
+      api("/api/seat/bookings/" + id).then(function (b) {
+        var t = b.leg_2_trunk, st = b.status, waiting = st === "CONFIRMED", onboard = st === "ONBOARD", done = st === "COMPLETED";
+        big.textContent = st === "CANCELLED" ? "Seat cancelled" : st === "RELEASED" ? "Your seat was released" : done ? "You have arrived" : onboard ? "Riding to " + t.dropoff_node_name : b.handshake.can_board ? "Your vehicle is here" : "Be at " + t.pickup_node_name;
+        sub.textContent = st === "CANCELLED" ? "Nothing was charged." : st === "RELEASED" ? (b.no_alternative ? "No other vehicle fits your trip right now. You were not charged." : "Moving you to the next vehicle.") : done ? "Fare AED " + b.fare_aed.toFixed(2) : onboard ? "Drop-off in " + seatClock(b.live.driver_to_dropoff_sec) : "Vehicle in " + seatClock(b.live.driver_to_pickup_sec) + " · you need " + seatClock(b.live.rider_to_pickup_sec) + " to get there";
+        extra.textContent = "";
+        if (b.simulated) extra.appendChild(el("div", "meta", "Demo vehicle. No driver is on the way and nothing is charged."));
+        if (b.rebooked_from) extra.appendChild(el("div", "meta", "You were moved to the next vehicle. Penalty fee: AED 0.00."));
+        if (waiting) {
+          var sw = el("div", "route"); var dot = el("i"); dot.style.cssText = "width:22px;height:22px;border-radius:6px;background:" + b.handshake_color_hex; sw.appendChild(dot);
+          sw.appendChild(el("span", null, "Match this colour · seat " + t.seat_index + ". The driver sees the same colour.")); extra.appendChild(sw);
+          var bd = el("button", "btn p", b.handshake.can_board ? "Tap to board" : "Opens at the bay"); bd.type = "button"; bd.disabled = !b.handshake.can_board;
+          bd.onclick = function () { setLoading(bd, true, "Boarding..."); api("/api/seat/bookings/" + id + "/ble", { method: "POST", body: JSON.stringify({ rssi: -58 }) }).then(load).catch(function (e) { setLoading(bd, false); toast(e.message); }); };
+          extra.appendChild(bd);
+          if (b.handshake.can_board) extra.appendChild(el("div", "meta", "Bluetooth is simulated in this version."));
+        }
+        var sq = b.squad;
+        if (sq && !sq.is_joiner && (waiting || onboard)) {
+          if (sq.joined) extra.appendChild(el("div", "meta", "A friend joined your ride." + (b.simulated ? " Demo ride, so no credit is paid." : " The credit lands in both wallets after the trip.")));
+          else if (sq.expires_in_sec > 0) {
+            var sh = el("button", "btn", "Copy friend invite (" + seatClock(sq.expires_in_sec) + " left)"); sh.type = "button";
+            sh.onclick = function () {
+              var msg = 'Join my ride on Travony: open the Travony chat and send "join ride ' + sq.invite_token + '" within ' + Math.max(1, Math.round(sq.expires_in_sec / 60)) + " min. We both get 20% back.";
+              if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(msg).then(function () { toast("Invite copied"); }).catch(function () { toast(msg); }); else toast(msg);
+            };
+            extra.appendChild(sh);
+          }
+        }
+        if (!b.simulated && st !== "RELEASED" && st !== "CANCELLED") {
+          var p = b.payment, fa = "AED " + b.fare_aed.toFixed(2);
+          extra.appendChild(el("div", "meta", done && p.pending
+            ? (p.method === "card" ? "Your card did not go through, so this seat is not paid yet." : "Your wallet was short, so this seat is not paid yet. Top up and it settles by itself.")
+            : p.method === "wallet" ? fa + (done ? " was charged from your wallet." : " is charged from your wallet when you arrive.")
+            : p.method === "card" ? fa + (done ? " was paid by card." : " is held on your card and taken when you arrive.")
+            : "Pay " + fa + " in cash to the driver."));
+          if (done && p.pending && p.unpaid_ride_id) payUnpaidButtons(p.unpaid_ride_id, p.wallet_balance_aed + 0.0001 >= b.fare_aed, p.saved_card, extra, load);
+        }
+        if (done && b.squad && b.squad.credit_aed) extra.appendChild(el("div", "meta", "Squad credit: AED " + b.squad.credit_aed.toFixed(2) + " added to your wallet."));
+        if (waiting) {
+          var cn = el("button", "btn", "Cancel this seat"); cn.type = "button";
+          cn.onclick = function () { setLoading(cn, true, "Cancelling..."); api("/api/seat/bookings/" + id + "/cancel", { method: "POST", body: "{}" }).then(load).catch(function (e) { setLoading(cn, false); toast(e.message); }); };
+          extra.appendChild(cn);
+        }
+        if (st === "COMPLETED" || st === "CANCELLED" || (st === "RELEASED" && b.no_alternative)) stop = true;
+      }).catch(function (e) { big.textContent = "I couldn't load your seat."; sub.textContent = e.message || ""; }).then(function () { if (!stop) setTimeout(load, 3000); });
+    }
+    load(); return wrap;
   }
   var STATUS = { pending: "Finding your driver…", accepted: "Driver on the way", arriving: "Driver arriving", in_progress: "On the road", started: "On the road", completed: "Trip completed", cancelled: "Cancelled" };
   function rideStatusBody(id) {
@@ -576,7 +767,7 @@
     box.appendChild(el("div", "sub", "To " + r.dropoffAddress + stopsText(r)));
     if (r.driverName) box.appendChild(el("div", "sub", "Driver: " + r.driverName + (r.vehicle ? " · " + r.vehicle : "")));
     if (r.fare && (r.status === "completed" || live)) box.appendChild(el("div", "fare", (r.status === "completed" ? "" : "Est. ") + money(r.currency, parseFloat(r.fare))));
-    if (r.status === "completed" && r.paymentMethod) box.appendChild(el("div", "sub", "Paid by " + r.paymentMethod));
+    if (r.status === "completed" && r.paymentMethod) box.appendChild(el("div", "sub", (r.receipt && r.receipt.paidWith ? "Paid with " + r.receipt.paidWith : "Paid by " + r.paymentMethod)));
     if (r.status === "completed" && r.receipt) receiptLines(r.receipt).forEach(function (t, i) { box.appendChild(el("div", i === 0 ? "sub done" : "sub", t)); });
     if (!live) { var d = el("button", null, "Dismiss"); d.type = "button"; d.onclick = function () { dismiss(r.id); renderCurrent(null); }; box.appendChild(d); }
     box.hidden = false;

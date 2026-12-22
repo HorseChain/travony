@@ -82,6 +82,8 @@ const INTENT_HELP: Record<string, string> = {
     "wants a ride somewhere. Put every place they named, in the order they want to visit them, in \"destinations\" (each a name, area or address exactly as a person would type it into a map; at most four). \"destination\" is the final one. Use empty values if they named none.",
   go_home: "wants a ride to their saved home address",
   go_work: "wants a ride to their saved work address",
+  smart_relay:
+    "wants to hop on a vehicle that is already moving their way and share a seat (a Smart Relay seat), or asks where their seat is. Put the place they named in \"destinations\" and \"destination\" like a normal ride; empty if none",
   order_coffee: "wants coffee or a drink",
   prayer_ride: "wants a free prayer ride to a mosque",
   schedule_arrival: "wants to arrive somewhere at a specific time (scheduled, on-time ride)",
@@ -104,6 +106,7 @@ export function brainIntents(all: readonly string[]): string[] {
     if (i === "order_coffee") return serverFeatureEnabled("coffee");
     if (i === "prayer_ride") return serverFeatureEnabled("prayerRides");
     if (i === "schedule_arrival") return serverFeatureEnabled("onTimeArrivals");
+    if (i === "smart_relay") return serverFeatureEnabled("seatSlicing");
     return true;
   });
 }
