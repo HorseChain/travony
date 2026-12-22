@@ -154,6 +154,26 @@
   .strip { display:none; width:100%; border:0; border-bottom:1px solid var(--line); background:color-mix(in srgb,var(--accent) 12%,var(--bg)); padding:9px 14px; text-align:start; font-size:14px; font-weight:600; min-height:48px; }
   .strip[hidden] { display:none !important; }
   .scrim { display:none; }
+  .circle { margin-top:18px; text-align:start; border:1px solid var(--cw-hair); border-radius:18px; padding:14px; animation:rise .45s var(--ease) both; }
+  .circle[hidden] { display:none; }
+  .circle .ch { display:flex; align-items:center; gap:8px; font-weight:700; font-size:15px; }
+  .circle .ch i { width:8px; height:8px; border-radius:50%; background:var(--accent); flex:none; animation:breathe 2.4s ease-in-out infinite; }
+  .circle .ch small { margin-inline-start:auto; color:var(--dim); font-weight:500; font-size:12px; white-space:nowrap; }
+  .circle .cs { color:var(--dim); font-size:14px; line-height:1.4; margin-top:4px; }
+  .circle .cn { color:var(--dim); font-size:13px; line-height:1.4; margin-top:6px; }
+  .circle .cl { display:flex; align-items:center; gap:8px; width:100%; min-height:48px; margin-top:10px; padding:6px 12px; border-radius:14px; border:1px solid var(--cw-hair); background:transparent; text-align:start; }
+  .circle .cl .av { width:28px; height:28px; border-radius:50%; background:var(--panel) center/cover; flex:none; }
+  .circle .cl b { font-weight:600; font-size:14px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .circle .cl span { color:var(--accent); font-size:12px; font-weight:700; }
+  .circle .cp { display:flex; gap:8px; margin-top:10px; overflow-x:auto; scroll-snap-type:x proximity; padding-bottom:2px; margin-inline:-2px; padding-inline:2px; scrollbar-width:none; }
+  .circle .cp::-webkit-scrollbar { display:none; }
+  .hero.has-circle .orb { width:56px; height:56px; margin-bottom:12px; box-shadow:0 0 0 8px color-mix(in srgb,var(--accent) 14%,transparent); }
+  .hero.has-circle { padding-top:2vh; }
+  .hero.has-circle .pills { margin-top:0; padding-top:14px; }
+  .circle .cp button { flex:none; scroll-snap-align:start; min-height:48px; padding:6px 14px; border-radius:24px; border:1px solid var(--cw-hair); background:transparent; text-align:start; max-width:78%; }
+  .circle .cp button b { display:block; font-size:14px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .circle .cp button small { display:block; color:var(--dim); font-size:12px; }
+  @media (hover:hover) and (pointer:fine) { .circle .cl:hover, .circle .cp button:hover { background:var(--cw-wash); } }
   .pills { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:auto; padding-top:24px; }
   .pill { display:flex; flex-direction:column; justify-content:center; gap:2px; min-width:0; text-align:start; padding:14px; border-radius:16px; background:transparent; border:1px solid var(--cw-hair); min-height:72px; }
   @media (hover:hover) and (pointer:fine) { .pill:hover { background:var(--cw-wash); } }
@@ -257,6 +277,7 @@
         <section class="hero" id="hero">
           <div class="orb" aria-hidden="true"></div>
           <h1 id="greet">Where to?</h1>
+          <section class="circle" id="circle" hidden aria-label="Your city circle"></section>
           <div class="pills">
             <button class="pill" type="button" data-act="airport"><b>Airport run</b><span>I have a flight</span></button>
             <button class="pill" type="button" data-act="prayer"><b>Prayer ride</b><span>Nearest mosque</span></button>
@@ -837,6 +858,73 @@
     if (!navigator.geolocation) return;
     locate(false);
   }
+
+  /* ---------- City circle: your city, who is here now, and where people are going (counts only) ---------- */
+  var circleTimer = null, circleKey = "", circleBusy = false;
+  function visitorId() {
+    try {
+      var v = localStorage.getItem("travonyPid");
+      if (!v) { v = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)).replace(/[^A-Za-z0-9-]/g, "").slice(0, 36); localStorage.setItem("travonyPid", v); }
+      return v;
+    } catch (e) { return "anon-" + Math.random().toString(16).slice(2, 12); }
+  }
+  function renderCircle(d) {
+    var box = $("circle"); box.textContent = ""; $("hero").classList.remove("has-circle");
+    var liveSub = document.querySelector('.pill[data-act="live"] span');
+    if (!d || !d.city) {
+      if (d && d.message) {
+        var h0 = el("div", "ch"); h0.appendChild(el("i")); h0.appendChild(el("span", null, "You are early")); box.appendChild(h0);
+        box.appendChild(el("div", "cs", d.place ? "Near " + d.place.split(",").slice(0, 2).join(", ") + ". " + d.message : d.message));
+        box.hidden = false; $("hero").classList.add("has-circle");
+      } else box.hidden = true;
+      if (liveSub) liveSub.textContent = "Real drivers, right now";
+      return;
+    }
+    var c = d.circle;
+    var h = el("div", "ch"); h.appendChild(el("i")); h.appendChild(el("span", null, d.city.name + " circle"));
+    if (c.hereNow > 1) h.appendChild(el("small", null, c.hereNow + " here now"));
+    box.appendChild(h);
+    box.appendChild(el("div", "cs", c.summary));
+    (c.live || []).slice(0, 2).forEach(function (l) {
+      var b = el("button", "cl"); b.type = "button";
+      var av = el("span", "av"); if (l.avatar && /^https?:\/\//.test(l.avatar)) av.style.backgroundImage = "url(" + JSON.stringify(l.avatar) + ")";
+      b.appendChild(av); b.appendChild(el("b", null, l.name));
+      b.appendChild(el("span", null, l.viewers ? "Live · " + l.viewers + " watching" : "Live · Watch"));
+      b.onclick = function () { location.href = "/live"; };
+      box.appendChild(b);
+    });
+    if (d.places && d.places.length) {
+      var row = el("div", "cp");
+      d.places.forEach(function (p) {
+        var b = el("button", null); b.type = "button";
+        b.appendChild(el("b", null, p.name)); b.appendChild(el("small", null, p.typeLabel + " · " + p.distanceKm + " km"));
+        b.onclick = function () { send(p.message); };
+        row.appendChild(b);
+      });
+      box.appendChild(row);
+    }
+    if (d.note) box.appendChild(el("div", "cn", d.note));
+    box.hidden = false; $("hero").classList.add("has-circle");
+    if (liveSub) liveSub.textContent = c.live && c.live.length ? c.live.length + " live in " + d.city.name : "Real drivers, right now";
+  }
+  function loadCircle() {
+    if (circleBusy || !pickup || pickup.lat == null || $("hero").hidden || document.hidden) return;
+    circleBusy = true;
+    api("/api/city/circle?lat=" + encodeURIComponent(pickup.lat) + "&lng=" + encodeURIComponent(pickup.lng) + "&pid=" + encodeURIComponent(visitorId()))
+      .then(renderCircle).catch(function () { /* keep what is on screen */ })
+      .then(function () { circleBusy = false; });
+  }
+  function startCircle() {
+    if (circleTimer) return;
+    circleTimer = setInterval(loadCircle, 20000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) loadCircle(); });
+  }
+  pickupListeners.push(function (p) {
+    if (!p || p.lat == null) return;
+    var key = p.lat.toFixed(2) + "," + p.lng.toFixed(2);
+    if (key !== circleKey) { circleKey = key; loadCircle(); }
+    startCircle();
+  });
   function send(text, destination) {
     text = (text || "").trim(); if (!text || busy) return;
     if (vstateName === "say") stopSay();

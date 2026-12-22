@@ -26,6 +26,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CW1Pill } from "@/components/cw1/CW1";
+import { CityCircleCard, useCityCircle } from "@/components/CityCircleCard";
 import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
@@ -172,6 +173,7 @@ export default function AssistantHomeScreen() {
   }, []);
 
   const t = timeParams();
+  const { data: cityCircle } = useCityCircle(currentLocation);
   const { data: home } = useQuery<HomeData>({
     queryKey: [`/api/assistant/home?hour=${t.hour}&dow=${t.dow}&tzOffset=${t.tzOffset}`],
     enabled: !!user?.id,
@@ -680,7 +682,14 @@ export default function AssistantHomeScreen() {
     { act: "airport", icon: "airplane-outline", title: "Airport run", subtitle: "I have a flight" },
     { act: "prayer", icon: "moon-outline", title: "Prayer ride", subtitle: "Nearest mosque" },
     { act: "arrive", icon: "time-outline", title: "Arrive on time", subtitle: "Be there by a set time" },
-    { act: "live", icon: "radio-outline", title: "See who's live", subtitle: "Real drivers, right now" },
+    {
+      act: "live",
+      icon: "radio-outline",
+      title: "See who's live",
+      subtitle: cityCircle?.city && cityCircle.circle?.live.length
+        ? `${cityCircle.circle.live.length} live in ${cityCircle.city.name}`
+        : "Real drivers, right now",
+    },
   ];
 
   const firstName = user?.name?.trim().split(/\s+/)[0];
@@ -802,6 +811,12 @@ export default function AssistantHomeScreen() {
                   {subline}
                 </ThemedText>
               </Animated.View>
+              <CityCircleCard
+                data={cityCircle}
+                disabled={thinking}
+                onPlace={(message) => { if (requireAuth()) sendToAssistant(message); }}
+                onLive={() => goToDestination("live")}
+              />
               <Animated.View
                 entering={FadeInDown.springify().damping(15).delay(240)}
                 style={styles.starterGrid}

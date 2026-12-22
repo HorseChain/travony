@@ -145,6 +145,7 @@ import { prayerRidesRouter, startPrayerRidesEngine, getDriverPrayerPauseState, g
 import type { Ride } from "@shared/schema";
 import { rides, payments, drivers, truthRides, truthScores, truthConsent, truthProviders, ghostRides, ghostMessages, offlineSyncQueue, evDemandSignals, hubs, prayerRideDispatches, emergencyContacts } from "@shared/schema";
 import { networkStatsRouter } from "./networkStats";
+import { cityCircleRouter } from "./cityCircle";
 import { socialRouter } from "./socialRoutes";
 import { matchRouter, startMatchAgent } from "./matchAgent";
 import { rewardsRouter, qualifyReferralsForRide } from "./rewardsRoutes";
@@ -8613,6 +8614,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   if (serverFeatureEnabled("onTimeArrivals")) startScheduledArrivalsEngine();
   app.use(prayerRidesRouter);
   app.use(networkStatsRouter);
+  app.use(cityCircleRouter);
   app.use(socialRouter);
   app.use(matchRouter);
   startMatchAgent();
