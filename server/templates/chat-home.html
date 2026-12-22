@@ -154,31 +154,48 @@
   .strip { display:none; width:100%; border:0; border-bottom:1px solid var(--line); background:color-mix(in srgb,var(--accent) 12%,var(--bg)); padding:9px 14px; text-align:start; font-size:14px; font-weight:600; min-height:48px; }
   .strip[hidden] { display:none !important; }
   .scrim { display:none; }
-  .circle { margin-top:18px; text-align:start; border:1px solid var(--cw-hair); border-radius:18px; padding:14px; animation:rise .45s var(--ease) both; }
-  .circle[hidden] { display:none; }
-  .circle .ch { display:flex; align-items:center; gap:8px; font-weight:700; font-size:15px; }
-  .circle .ch i { width:8px; height:8px; border-radius:50%; background:var(--accent); flex:none; animation:breathe 2.4s ease-in-out infinite; }
-  .circle .ch small { margin-inline-start:auto; color:var(--dim); font-weight:500; font-size:12px; white-space:nowrap; }
-  .circle .cs { color:var(--dim); font-size:14px; line-height:1.4; margin-top:4px; }
-  .circle .cn { color:var(--dim); font-size:13px; line-height:1.4; margin-top:6px; }
-  .circle .cl { display:flex; align-items:center; gap:8px; width:100%; min-height:48px; margin-top:10px; padding:6px 12px; border-radius:14px; border:1px solid var(--cw-hair); background:transparent; text-align:start; }
-  .circle .cl .av { width:28px; height:28px; border-radius:50%; background:var(--panel) center/cover; flex:none; }
-  .circle .cl b { font-weight:600; font-size:14px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .circle .cl span { color:var(--accent); font-size:12px; font-weight:700; }
-  .circle .cp { display:flex; gap:8px; margin-top:10px; overflow-x:auto; scroll-snap-type:x proximity; padding-bottom:2px; margin-inline:-2px; padding-inline:2px; scrollbar-width:none; }
-  .circle .cp::-webkit-scrollbar { display:none; }
-  .hero.has-circle .orb { width:56px; height:56px; margin-bottom:12px; box-shadow:0 0 0 8px color-mix(in srgb,var(--accent) 14%,transparent); }
-  .hero.has-circle { padding-top:2vh; }
-  .hero.has-circle .pills { margin-top:0; padding-top:14px; }
-  .circle .cp button { flex:none; scroll-snap-align:start; min-height:48px; padding:6px 14px; border-radius:24px; border:1px solid var(--cw-hair); background:transparent; text-align:start; max-width:78%; }
-  .circle .cp button b { display:block; font-size:14px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .circle .cp button small { display:block; color:var(--dim); font-size:12px; }
-  @media (hover:hover) and (pointer:fine) { .circle .cl:hover, .circle .cp button:hover { background:var(--cw-wash); } }
-  .pills { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:auto; padding-top:24px; }
-  .pill { display:flex; flex-direction:column; justify-content:center; gap:2px; min-width:0; text-align:start; padding:14px; border-radius:16px; background:transparent; border:1px solid var(--cw-hair); min-height:72px; }
-  @media (hover:hover) and (pointer:fine) { .pill:hover { background:var(--cw-wash); } }
-  .pill b { display:block; font-weight:700; font-size:15px; line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .pill span { color:var(--dim); font-size:13px; line-height:1.35; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .deck { margin-top:18px; text-align:start; display:flex; flex-direction:column; gap:10px; }
+  .bookcard { display:flex; align-items:center; gap:14px; width:100%; min-height:72px; padding:14px 16px; border-radius:20px; border:0; background:var(--cw-fill); color:var(--cw-on-fill); text-align:start; box-shadow:var(--shadow); }
+  .bookcard svg { width:26px; height:26px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; display:block; }
+  .bookcard .bk-ic { width:44px; height:44px; border-radius:14px; background:color-mix(in srgb,var(--cw-on-fill) 14%,transparent); display:grid; place-items:center; flex:none; }
+  .bookcard .bk-t { flex:1; min-width:0; }
+  .bookcard .bk-t b { display:block; font-size:17px; line-height:1.25; }
+  .bookcard .bk-t small { display:block; font-size:13px; opacity:.72; line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bookcard .bk-mic { width:44px; height:44px; border-radius:50%; background:var(--accent); color:var(--accent-ink); display:grid; place-items:center; flex:none; }
+  .bookcard .bk-mic svg { width:22px; height:22px; }
+  @media (hover:hover) and (pointer:fine) { .bookcard:hover { filter:brightness(1.12); } }
+  .deckhead { display:flex; align-items:center; gap:8px; margin:6px 4px 0; font-size:13px; font-weight:700; color:var(--dim); }
+  .deckhead[hidden] { display:none; }
+  .deckhead i { width:8px; height:8px; border-radius:50%; background:var(--accent); flex:none; animation:breathe 2.4s ease-in-out infinite; }
+  .deckhead small { margin-inline-start:auto; font-weight:500; font-size:12px; }
+  .xcards { display:flex; flex-direction:column; gap:8px; }
+  .xc { display:flex; align-items:center; gap:12px; width:100%; min-height:60px; padding:10px 14px; border-radius:16px; border:1px solid var(--cw-hair); background:var(--card); text-align:start; animation:rise .4s var(--ease) both; }
+  .xc .xi { width:40px; height:40px; border-radius:12px; display:grid; place-items:center; flex:none; background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); position:relative; }
+  .xc .xi svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .xc.live .xi { background:color-mix(in srgb,var(--danger) 14%,transparent); color:var(--danger); }
+  .xc .xt { flex:1; min-width:0; }
+  .xc .xt b { display:block; font-size:15px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .xc .xt small { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font-size:13px; color:var(--dim); line-height:1.35; overflow:hidden; }
+  .xc .xb { min-width:22px; height:22px; padding:0 7px; border-radius:11px; background:var(--accent); color:var(--accent-ink); font-size:12px; font-weight:800; display:grid; place-items:center; }
+  .xc .xg { color:var(--dim); font-size:18px; flex:none; }
+  @media (hover:hover) and (pointer:fine) { .xc:hover { background:var(--cw-wash); } }
+  .moments { display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; padding:2px; }
+  .moments[hidden] { display:none; }
+  .moments::-webkit-scrollbar { display:none; }
+  .moments button { flex:none; min-height:48px; padding:0 16px; border-radius:24px; border:1px solid var(--cw-hair); background:transparent; font-weight:600; font-size:14px; }
+  .hero.has-deck .orb { width:56px; height:56px; margin-bottom:12px; box-shadow:0 0 0 8px color-mix(in srgb,var(--accent) 14%,transparent); }
+  .hero.has-deck { padding-top:2vh; }
+  .dm .row .av, .dmh .av { width:36px; height:36px; border-radius:50%; background:var(--panel) center/cover; flex:none; }
+  .dm .badge { min-width:22px; height:22px; padding:0 7px; border-radius:11px; background:var(--accent); color:var(--accent-ink); font-size:12px; font-weight:800; display:grid; place-items:center; }
+  .dmh { display:flex; align-items:center; gap:10px; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .dmh button { min-height:48px; min-width:48px; border:0; background:none; font-size:20px; border-radius:12px; }
+  .dmh b { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dml { display:flex; flex-direction:column; gap:6px; padding:12px; max-height:320px; overflow-y:auto; }
+  .dmb { max-width:82%; padding:8px 12px; border-radius:16px; background:var(--panel); align-self:flex-start; overflow-wrap:anywhere; font-size:15px; }
+  .dmb.mine { background:var(--user); color:var(--user-ink); align-self:flex-end; }
+  .dmf { display:flex; gap:8px; padding:8px; border-top:1px solid var(--line); }
+  .dmf input { flex:1; min-width:0; min-height:48px; border-radius:24px; border:1px solid var(--cw-hair); background:transparent; padding:0 16px; font:inherit; color:inherit; }
+  .dmf button { min-height:48px; min-width:72px; border-radius:24px; border:0; background:var(--cw-fill); color:var(--cw-on-fill); font-weight:700; }
   .links.small { flex-direction:row; flex-wrap:wrap; gap:4px 12px; border-top:0; margin-top:0; padding:8px 10px 0; }
   .links.small a { min-height:28px; padding:2px 0; font-size:13px; color:var(--dim); }
   .linkbtn { background:none; border:0; text-align:start; color:var(--dim); font-size:14px; padding:10px; min-height:48px; border-radius:10px; }
@@ -233,9 +250,6 @@
     .box input { flex:1 0 100%; min-height:48px; font-size:16px; }
     .c-btns { margin-inline-start:auto; }
   }
-  @media (max-width: 340px) {
-    .pills { grid-template-columns:1fr; }
-  }
   @media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
 </style>
 </head>
@@ -277,13 +291,20 @@
         <section class="hero" id="hero">
           <div class="orb" aria-hidden="true"></div>
           <h1 id="greet">Where to?</h1>
-          <section class="circle" id="circle" hidden aria-label="Your city circle"></section>
-          <div class="pills">
-            <button class="pill" type="button" data-act="airport"><b>Airport run</b><span>I have a flight</span></button>
-            <button class="pill" type="button" data-act="prayer"><b>Prayer ride</b><span>Nearest mosque</span></button>
-            <button class="pill" type="button" data-act="arrive"><b>Arrive on time</b><span>Be there by a set time</span></button>
-            <button class="pill" type="button" data-act="live"><b>See who's live</b><span>Real drivers, right now</span></button>
-          </div>
+          <section class="deck" id="deck" aria-label="Book a ride and explore your city">
+            <button class="bookcard" id="bookCard" type="button">
+              <span class="bk-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 16v2m14-2v2M4 16v-4l2-5h12l2 5v4zM4 12h16"></path></svg></span>
+              <span class="bk-t"><b>Book a ride</b><small id="bookSub">Say or type where to. You see the price first.</small></span>
+              <span class="bk-mic" id="bookMic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></span>
+            </button>
+            <div class="deckhead" id="deckHead" hidden><i></i><span id="deckCity"></span><small id="deckNow"></small></div>
+            <div class="xcards" id="xcards"></div>
+            <div class="moments" id="moments" hidden>
+              <button type="button" data-act="airport">Airport run</button>
+              <button type="button" data-act="prayer">Prayer ride</button>
+              <button type="button" data-act="arrive">Arrive on time</button>
+            </div>
+          </section>
         </section>
       </div>
     </div>
@@ -519,6 +540,7 @@
         var rw = el("div", "pad"); rw.appendChild(el("div", "big", c.coins + " coins")); rw.appendChild(el("div", "meta", c.diamonds + " diamonds · day " + c.streakDay + " streak")); card.appendChild(rw); return card;
       }
       case "live_ride": return rideStatusCard(c.rideId, card);
+      case "messages": return messagesCard(c, card);
       case "seat_relay": return seatRelayCard(c, card);
       case "seat_trip": card.appendChild(seatTripBody(c.bookingId, card)); return card;
       case "action": {
@@ -529,6 +551,60 @@
       }
       default: return null;
     }
+  }
+  function messagesCard(c, card) {
+    var box = el("div", "dm"); card.appendChild(box);
+    var timer = null;
+    function avatar(url) { var av = el("span", "av"); if (url && /^https?:\/\//.test(url)) av.style.backgroundImage = "url(" + JSON.stringify(url) + ")"; return av; }
+    function listView(threads) {
+      clearInterval(timer); box.textContent = "";
+      if (!threads.length) { box.appendChild(el("div", "pad meta", "No messages yet. When someone follows you, they appear here so you can say hi.")); return; }
+      threads.forEach(function (t) {
+        var b = el("button", "row"); b.type = "button"; b.appendChild(avatar(t.avatar));
+        var g = el("span", "grow"); g.appendChild(el("b", null, t.name));
+        g.appendChild(el("small", null, t.newFollower ? "Followed you · say hi" : (t.lastFromMe ? "You: " : "") + (t.lastBody || "")));
+        b.appendChild(g); if (t.unread) b.appendChild(el("span", "badge", String(t.unread)));
+        b.onclick = function () { openThread(t.userId, t.name, avatarOf(t), ""); };
+        box.appendChild(b);
+      });
+    }
+    function avatarOf(t) { return t.avatar; }
+    function openThread(uid, name, av, draft) {
+      clearInterval(timer); box.textContent = "";
+      var head = el("div", "dmh"), back = el("button", null, "‹"); back.type = "button"; back.setAttribute("aria-label", "Back to messages");
+      back.onclick = function () { api("/api/dm/threads").then(function (d) { listView(d.threads || []); }).catch(function () {}); };
+      head.appendChild(back); head.appendChild(avatar(av)); head.appendChild(el("b", null, name)); box.appendChild(head);
+      var logEl = el("div", "dml"); logEl.setAttribute("aria-live", "polite"); box.appendChild(logEl);
+      var form = el("form", "dmf"), input = el("input"), go = el("button", null, "Send");
+      input.type = "text"; input.maxLength = 500; input.placeholder = "Write a message"; input.setAttribute("aria-label", "Message to " + name); go.type = "submit";
+      if (draft) input.value = draft;
+      form.appendChild(input); form.appendChild(go); box.appendChild(form);
+      var note = el("div", "pad meta"); note.hidden = true; box.appendChild(note);
+      function load() {
+        api("/api/dm/with/" + encodeURIComponent(uid)).then(function (d) {
+          var stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 40;
+          logEl.textContent = "";
+          if (!d.messages.length) logEl.appendChild(el("div", "meta", "Say hi to " + name + "."));
+          d.messages.forEach(function (m) { logEl.appendChild(el("div", "dmb" + (m.mine ? " mine" : ""), m.body)); });
+          if (stick) logEl.scrollTop = logEl.scrollHeight;
+          form.hidden = !d.canSend; note.hidden = d.canSend; if (!d.canSend) note.textContent = "You can message people who follow you or whom you follow.";
+        }).catch(function () {});
+      }
+      form.onsubmit = function (e) {
+        e.preventDefault(); var v = input.value.trim(); if (!v || go.disabled) return; go.disabled = true;
+        api("/api/dm/with/" + encodeURIComponent(uid), { method: "POST", body: JSON.stringify({ body: v }) })
+          .then(function () { input.value = ""; load(); })
+          .catch(function (er) { toast(er.message || "Could not send"); })
+          .then(function () { go.disabled = false; });
+      };
+      load();
+      timer = setInterval(function () { if (!document.body.contains(box)) { clearInterval(timer); return; } if (!document.hidden) load(); }, 8000);
+    }
+    if (c.openUserId) {
+      var t0 = (c.threads || []).filter(function (t) { return t.userId === c.openUserId; })[0] || {};
+      openThread(c.openUserId, t0.name || c.openName || "Chat", t0.avatar, c.draft || "");
+    } else listView(c.threads || []);
+    return card;
   }
   function walletCardActions(c, card, balanceBox) {
     var a = el("div", "actions"); var note = el("div", "meta"); note.hidden = true;
@@ -859,8 +935,8 @@
     locate(false);
   }
 
-  /* ---------- City circle: your city, who is here now, and where people are going (counts only) ---------- */
-  var circleTimer = null, circleKey = "", circleBusy = false;
+  /* ---------- Home deck: one "Book a ride" card plus live cards about your city (counts and public items only) ---------- */
+  var deckTimer = null, deckKey = "", deckBusy = false, deckSig = "";
   function visitorId() {
     try {
       var v = localStorage.getItem("travonyPid");
@@ -868,62 +944,67 @@
       return v;
     } catch (e) { return "anon-" + Math.random().toString(16).slice(2, 12); }
   }
-  function renderCircle(d) {
-    var box = $("circle"); box.textContent = ""; $("hero").classList.remove("has-circle");
-    var liveSub = document.querySelector('.pill[data-act="live"] span');
-    if (!d || !d.city) {
-      if (d && d.message) {
-        var h0 = el("div", "ch"); h0.appendChild(el("i")); h0.appendChild(el("span", null, "You are early")); box.appendChild(h0);
-        box.appendChild(el("div", "cs", d.place ? "Near " + d.place.split(",").slice(0, 2).join(", ") + ". " + d.message : d.message));
-        box.hidden = false; $("hero").classList.add("has-circle");
-      } else box.hidden = true;
-      if (liveSub) liveSub.textContent = "Real drivers, right now";
-      return;
-    }
-    var c = d.circle;
-    var h = el("div", "ch"); h.appendChild(el("i")); h.appendChild(el("span", null, d.city.name + " circle"));
-    if (c.hereNow > 1) h.appendChild(el("small", null, c.hereNow + " here now"));
-    box.appendChild(h);
-    box.appendChild(el("div", "cs", c.summary));
-    (c.live || []).slice(0, 2).forEach(function (l) {
-      var b = el("button", "cl"); b.type = "button";
-      var av = el("span", "av"); if (l.avatar && /^https?:\/\//.test(l.avatar)) av.style.backgroundImage = "url(" + JSON.stringify(l.avatar) + ")";
-      b.appendChild(av); b.appendChild(el("b", null, l.name));
-      b.appendChild(el("span", null, l.viewers ? "Live · " + l.viewers + " watching" : "Live · Watch"));
-      b.onclick = function () { location.href = "/live"; };
-      box.appendChild(b);
+  var ICON = {
+    "car-outline": "M5 16v2m14-2v2M4 16v-4l2-5h12l2 5v4zM4 12h16",
+    "radio-outline": "M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8",
+    "chatbubble-ellipses-outline": "M4 5h16v11H9l-5 4zM8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01",
+    "person-add-outline": "M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM3 21a7 7 0 0 1 14 0M19 8v6M16 11h6",
+    "location-outline": "M12 21s7-6 7-11a7 7 0 1 0-14 0c0 5 7 11 7 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"
+  };
+  function icon(name) {
+    var NS = "http://www.w3.org/2000/svg", sv = document.createElementNS(NS, "svg"), pa = document.createElementNS(NS, "path");
+    sv.setAttribute("viewBox", "0 0 24 24"); sv.setAttribute("aria-hidden", "true");
+    pa.setAttribute("d", ICON[name] || ICON["location-outline"]); sv.appendChild(pa); return sv;
+  }
+  function updateBookSub() {
+    var sub = $("bookSub"); if (!sub) return;
+    var a = pickup && pickup.address && pickup.address !== "Current location" ? pickup.address.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}\s*/, "").split(",").slice(0, 2).join(",").trim() : "";
+    sub.textContent = a ? "From " + a : "Say or type where to. You see the price first.";
+  }
+  function renderDeck(d) {
+    var list = $("xcards"), head = $("deckHead"), cards = (d && d.cards) || [];
+    var hero = $("hero");
+    // Only rebuild when something changed, so cards the person is reading do not flicker.
+    var sig = JSON.stringify([d && d.city && d.city.name, d && d.circle && d.circle.hereNow, cards.map(function (c) { return [c.id, c.title, c.sub, c.badge]; })]);
+    if (sig === deckSig) return; deckSig = sig;
+    list.textContent = "";
+    if (d && d.city) {
+      $("deckCity").textContent = d.city.name + " near you";
+      $("deckNow").textContent = d.circle && d.circle.hereNow > 1 ? d.circle.hereNow + " here now" : "";
+      head.hidden = false;
+    } else if (d && d.message) {
+      $("deckCity").textContent = "Travony is not in your city yet. You are early.";
+      $("deckNow").textContent = ""; head.hidden = false;
+    } else head.hidden = true;
+    cards.forEach(function (c, i) {
+      var b = el("button", "xc " + c.kind); b.type = "button"; b.style.animationDelay = (i * 60) + "ms";
+      var xi = el("span", "xi"); xi.appendChild(icon(c.icon)); b.appendChild(xi);
+      var t = el("span", "xt"); t.appendChild(el("b", null, c.title)); t.appendChild(el("small", null, c.sub)); b.appendChild(t);
+      if (c.badge) b.appendChild(el("span", "xb", String(c.badge))); else b.appendChild(el("span", "xg", "›"));
+      b.onclick = function () { if (c.action === "live") location.href = "/live"; else if (c.message) send(c.message); };
+      list.appendChild(b);
     });
-    if (d.places && d.places.length) {
-      var row = el("div", "cp");
-      d.places.forEach(function (p) {
-        var b = el("button", null); b.type = "button";
-        b.appendChild(el("b", null, p.name)); b.appendChild(el("small", null, p.typeLabel + " · " + p.distanceKm + " km"));
-        b.onclick = function () { send(p.message); };
-        row.appendChild(b);
-      });
-      box.appendChild(row);
-    }
-    if (d.note) box.appendChild(el("div", "cn", d.note));
-    box.hidden = false; $("hero").classList.add("has-circle");
-    if (liveSub) liveSub.textContent = c.live && c.live.length ? c.live.length + " live in " + d.city.name : "Real drivers, right now";
+    $("moments").hidden = cards.length >= 2;
+    hero.classList.toggle("has-deck", cards.length > 0 || !head.hidden);
   }
-  function loadCircle() {
-    if (circleBusy || !pickup || pickup.lat == null || $("hero").hidden || document.hidden) return;
-    circleBusy = true;
+  function loadDeck() {
+    if (deckBusy || !pickup || pickup.lat == null || $("hero").hidden || document.hidden) return;
+    deckBusy = true;
     api("/api/city/circle?lat=" + encodeURIComponent(pickup.lat) + "&lng=" + encodeURIComponent(pickup.lng) + "&pid=" + encodeURIComponent(visitorId()))
-      .then(renderCircle).catch(function () { /* keep what is on screen */ })
-      .then(function () { circleBusy = false; });
+      .then(renderDeck).catch(function () { /* keep what is on screen */ })
+      .then(function () { deckBusy = false; });
   }
-  function startCircle() {
-    if (circleTimer) return;
-    circleTimer = setInterval(loadCircle, 20000);
-    document.addEventListener("visibilitychange", function () { if (!document.hidden) loadCircle(); });
+  function startDeck() {
+    if (deckTimer) return;
+    deckTimer = setInterval(loadDeck, 20000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) loadDeck(); });
   }
   pickupListeners.push(function (p) {
+    updateBookSub();
     if (!p || p.lat == null) return;
     var key = p.lat.toFixed(2) + "," + p.lng.toFixed(2);
-    if (key !== circleKey) { circleKey = key; loadCircle(); }
-    startCircle();
+    if (key !== deckKey) { deckKey = key; loadDeck(); }
+    startDeck();
   });
   function send(text, destination) {
     text = (text || "").trim(); if (!text || busy) return;
@@ -1173,8 +1254,10 @@
   $("newChat").onclick = function () { newChat(); closeMenu(); };
   $("newTop").onclick = newChat;
   $("form").onsubmit = function (e) { e.preventDefault(); var v = inp.value; inp.value = ""; send(v); };
-  var pl = document.querySelectorAll(".pill");
+  var pl = document.querySelectorAll("#moments button");
   for (var i = 0; i < pl.length; i++) pl[i].onclick = (function (b) { return function () { pillAction(b.getAttribute("data-act")); }; })(pl[i]);
+  $("bookCard").onclick = function () { if (!micBtn.hidden) micBtn.click(); else inp.focus(); };
+  $("bookMic").style.display = micBtn.hidden ? "none" : "";
   $("vtBtn").onclick = function () { openVerified(); closeMenu(); };
   $("vdClose").onclick = closeVerified;
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeVerified(); });

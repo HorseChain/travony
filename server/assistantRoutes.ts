@@ -1,3 +1,4 @@
+import { listThreads } from "./directMessages";
 import { Router } from "express";
 import { Router as RouterType } from "express";
 import { storage } from "./storage";
@@ -65,6 +66,7 @@ const INTENTS = [
   "active_ride",
   "open_map",
   "live_now",
+  "messages",
   "go_live",
   "rewards",
   "open_settings",
@@ -79,6 +81,8 @@ interface ParsedMessage {
   /** All places in order (final last) when the brain heard several stops. */
   destinations?: string[];
   reply: string | null; // LLM-phrased; must pass the honesty guard or is dropped
+  /** Words the person asked to send in a message; only ever placed in the box as a draft. */
+  draft?: string;
   fromBrain?: boolean; // true when the language model produced this parse
 }
 
@@ -111,6 +115,11 @@ export function keywordParse(text: string): ParsedMessage | null {
   }
   if (hasAny("go live", "start a live", "start streaming", "start a stream", "broadcast my")) {
     return { intent: "go_live", destination: null, reply: null };
+  }
+  const dm = text.trim().match(/^(?:message|dm)\s+([\p{L}][\p{L}'.-]*)\s*(.*)$/iu);
+  if (dm) return { intent: "messages", destination: dm[1], draft: dm[2].trim().slice(0, 500) || undefined, reply: null };
+  if (hasAny("my messages", "new messages", "inbox", "direct message", "followed me", "new follower", "my followers", "who followed", "show messages", "open messages", "check messages", "read my messages") || /^messages?$/.test(t)) {
+    return { intent: "messages", destination: null, reply: null };
   }
   const heading = /(take me to|ride to|go to|drive me to|bring me to|book (?:a )?ride to)\s/.test(t);
   if (!heading && (/\blive\b/.test(t) || hasAny("who is streaming", "watch someone", "streams"))) {
@@ -584,6 +593,20 @@ export async function buildLiveCard() {
   };
 }
 
+async function buildMessagesCard(userId: string, nameHint: string | null | undefined, draft?: string) {
+  const { threads, unread } = await listThreads(userId);
+  const hint = (nameHint || "").trim().toLowerCase();
+  const match = hint ? threads.find((t) => t.name.toLowerCase().split(/\s+/).some((w) => w === hint) || t.name.toLowerCase().startsWith(hint)) : null;
+  return {
+    type: "messages" as const,
+    threads,
+    unread,
+    openUserId: match?.userId ?? null,
+    openName: match ? match.name.split(/\s+/)[0] : null,
+    draft: match && draft ? draft : null,
+  };
+}
+
 async function buildRewardsCard(userId: string) {
   const acct = await getOrCreateAccount(userId);
   const today = new Date().toISOString().slice(0, 10);
@@ -667,6 +690,10 @@ const FOLLOW_UPS: Record<string, FollowUp[]> = {
 FOLLOW_UPS.smart_relay = [
   { id: "fu_trips", label: "Recent trips", icon: "time-outline", message: "Show my recent trips" },
   { id: "fu_ride", label: "Book a ride", icon: "car-outline", message: "Book a ride" },
+];
+FOLLOW_UPS.messages = [
+  { id: "fu_ride", label: "Book a ride", icon: "car-outline", message: "Book a ride" },
+  { id: "fu_live", label: "Who's live", icon: "radio-outline", message: "Who is live now" },
 ];
 FOLLOW_UPS.go_home = FOLLOW_UPS.book_ride;
 FOLLOW_UPS.go_work = FOLLOW_UPS.book_ride;
@@ -1189,6 +1216,25 @@ export async function runAssistantTurn(
             followUps: arrivalRes.followUps,
             intent: parsed.intent,
           };
+        }
+        break;
+      }
+
+      case "messages": {
+        const dmCard = await buildMessagesCard(userId, parsed.destination, parsed.draft);
+        card = dmCard;
+        if (dmCard.openUserId) {
+          reply = dmCard.draft
+            ? `Here is your chat with ${dmCard.openName}. I put your words in the box, check them and tap Send.`
+            : `Here is your chat with ${dmCard.openName}.`;
+        } else if (parsed.destination && !dmCard.threads.some((t: any) => t.name.toLowerCase().includes(parsed.destination!.toLowerCase()))) {
+          reply = `I couldn't find "${parsed.destination}" among the people you can message. Here are your messages:`;
+        } else if (dmCard.unread > 0) {
+          reply = `You have ${dmCard.unread} new message${dmCard.unread === 1 ? "" : "s"}.`;
+        } else if (dmCard.threads.length > 0) {
+          reply = "Here are your messages:";
+        } else {
+          reply = "No messages yet. When someone follows you, they appear here so you can say hi.";
         }
         break;
       }

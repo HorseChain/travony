@@ -214,11 +214,14 @@ test("chat page: no forbidden words in anything a rider can read", () => {
   assert.ok(style.length > 0 && literals.length > 50, "the check really read the page text");
 });
 
-test("chat page: the first screen has the heading, the placeholder, four pills and calm motion", () => {
+test("chat page: the first screen has the heading, the placeholder, the Book a ride card, the explore deck and calm motion", () => {
   assert.match(html, /<h1 id="greet">Where to\?<\/h1>/);
   assert.ok(html.includes('placeholder="Where to, or when do you need to arrive?"'));
-  const pills = Array.from(html.matchAll(/<button class="pill"[^>]*>\s*<b>([^<]+)<\/b>/g)).map((m) => m[1]);
-  assert.deepEqual(pills, ["Airport run", "Prayer ride", "Arrive on time", "See who's live"]);
+  assert.match(html, /<button class="bookcard" id="bookCard"[\s\S]*?<b>Book a ride<\/b>/);
+  assert.ok(html.includes('id="xcards"'), "explore cards container");
+  const chips = Array.from(html.matchAll(/<button type="button" data-act="[a-z]+">([^<]+)<\/button>/g)).map((m) => m[1]);
+  assert.deepEqual(chips, ["Airport run", "Prayer ride", "Arrive on time"]);
+  assert.ok(!html.includes('class="pill"'), "the four starter boxes are gone");
   for (const label of ["+ New chat", "Recent", ">Live<", "Drive with us", "Verified trips"]) assert.ok(html.replace("＋", "+").includes(label), label);
   assert.ok(html.includes("cubic-bezier(0.22, 1, 0.36, 1)"));
   assert.ok(!/@keyframes\s+(?:pulse|pulse2|micpulse)/.test(html), "no pulsing alerts");
@@ -347,7 +350,9 @@ test("CW-1: 48px targets, one 52px primary, 14px radius, stacked actions", () =>
   assert.match(style, /\.actions \{[^}]*flex-direction:column;[^}]*gap:12px/);
   assert.match(style, /\.send \{ width:48px; height:48px/);
   assert.match(style, /\.icon \{ width:48px; height:48px/);
-  assert.match(style, /\.pill \{[^}]*border-radius:16px[^}]*min-height:72px/);
+  assert.match(style, /\.bookcard \{[^}]*min-height:72px/);
+  assert.match(style, /\.xc \{[^}]*min-height:60px/);
+  assert.match(style, /\.moments button \{[^}]*min-height:48px/);
   assert.match(style, /--cw-fill:#111111/);
   assert.match(style, /--cw-fill:#ffffff/);
 });

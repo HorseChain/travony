@@ -26,7 +26,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CW1Pill } from "@/components/cw1/CW1";
-import { CityCircleCard, useCityCircle } from "@/components/CityCircleCard";
+import { HomeDeck, useHomeDeck } from "@/components/HomeDeck";
 import { ThemedText } from "@/components/ThemedText";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/hooks/useAuth";
@@ -141,6 +141,7 @@ export default function AssistantHomeScreen() {
   const [currentLocation, setCurrentLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [pickupAddress, setPickupAddress] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
   const handledParamsKey = useRef<string | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -173,7 +174,7 @@ export default function AssistantHomeScreen() {
   }, []);
 
   const t = timeParams();
-  const { data: cityCircle } = useCityCircle(currentLocation);
+  const { data: cityCircle } = useHomeDeck(currentLocation);
   const { data: home } = useQuery<HomeData>({
     queryKey: [`/api/assistant/home?hour=${t.hour}&dow=${t.dow}&tzOffset=${t.tzOffset}`],
     enabled: !!user?.id,
@@ -672,26 +673,6 @@ export default function AssistantHomeScreen() {
     sendToAssistant("Take me to the nearest mosque before Adhan");
   };
 
-  // Calm Water starter pills — same four moments as noderoad.net.
-  const momentPills: Array<{
-    act: "airport" | "prayer" | "arrive" | "live";
-    icon: string;
-    title: string;
-    subtitle: string;
-  }> = [
-    { act: "airport", icon: "airplane-outline", title: "Airport run", subtitle: "I have a flight" },
-    { act: "prayer", icon: "moon-outline", title: "Prayer ride", subtitle: "Nearest mosque" },
-    { act: "arrive", icon: "time-outline", title: "Arrive on time", subtitle: "Be there by a set time" },
-    {
-      act: "live",
-      icon: "radio-outline",
-      title: "See who's live",
-      subtitle: cityCircle?.city && cityCircle.circle?.live.length
-        ? `${cityCircle.circle.live.length} live in ${cityCircle.city.name}`
-        : "Real drivers, right now",
-    },
-  ];
-
   const firstName = user?.name?.trim().split(/\s+/)[0];
   const greeting = firstName ? `Hi ${firstName}, where to?` : "Where to?";
   const subline = pickupAddress ? `Near ${pickupAddress.split(",").slice(0, 2).join(", ")}` : "Prices come from the route, not from the chat.";
@@ -811,28 +792,22 @@ export default function AssistantHomeScreen() {
                   {subline}
                 </ThemedText>
               </Animated.View>
-              <CityCircleCard
+              <HomeDeck
                 data={cityCircle}
+                bookSubtitle={
+                  pickupAddress
+                    ? `From ${pickupAddress.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}\s*/, "").split(",").slice(0, 2).join(",").trim()}`
+                    : "Say or type where to. You see the price first."
+                }
+                voiceReady={voice.supported}
                 disabled={thinking}
-                onPlace={(message) => { if (requireAuth()) sendToAssistant(message); }}
-                onLive={() => goToDestination("live")}
+                onBook={() => { if (voice.supported) onMicPress(); else inputRef.current?.focus(); }}
+                onCard={(c) => {
+                  if (c.action === "live") { goToDestination("live"); return; }
+                  if (c.message && requireAuth()) sendToAssistant(c.message);
+                }}
+                onMoment={(act) => handleMomentPill(act)}
               />
-              <Animated.View
-                entering={FadeInDown.springify().damping(15).delay(240)}
-                style={styles.starterGrid}
-              >
-                {momentPills.map((pill) => (
-                  <CW1Pill
-                    key={pill.act}
-                    title={pill.title}
-                    subtitle={pill.subtitle}
-                    icon={pill.icon}
-                    disabled={thinking}
-                    onPress={() => handleMomentPill(pill.act)}
-                    style={styles.starterCard}
-                  />
-                ))}
-              </Animated.View>
             </View>
           ) : (
             messages.map((m) =>
@@ -916,6 +891,7 @@ export default function AssistantHomeScreen() {
           ]}
         >
           <TextInput
+            ref={inputRef}
             style={[styles.input, { color: theme.text }]}
             placeholder="Where to, or when do you need to arrive?"
             placeholderTextColor={theme.textMuted}
@@ -1111,21 +1087,6 @@ const styles = StyleSheet.create({
     ...Typography.bodyLarge,
     textAlign: "center",
     marginTop: 2,
-  },
-  starterGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    gap: Spacing.sm,
-    marginTop: Spacing.xl,
-  },
-  starterCard: {
-    width: "48%",
-    flexGrow: 1,
-  },
-  starterCardText: {
-    ...Typography.labelBold,
-    flex: 1,
   },
   userBubble: {
     alignSelf: "flex-end",

@@ -169,7 +169,7 @@ export async function guestTurn(
     };
   }
 
-  const personal = ["wallet", "ride_history", "active_ride", "rewards", "open_settings", "go_live", "order_coffee", "prayer_ride"];
+  const personal = ["messages", "smart_relay", "wallet", "ride_history", "active_ride", "rewards", "open_settings", "go_live", "order_coffee", "prayer_ride"];
   if (personal.includes(intent)) {
     return done("Sign in to use that — it only takes a moment.", [], { signInRequired: true });
   }

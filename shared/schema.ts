@@ -1863,6 +1863,22 @@ export const userFollows = pgTable("user_follows", {
   unique("user_follows_pair_unique").on(table.followerId, table.followingId),
 ]);
 
+// Direct messages between two people where at least one follows the other.
+// Only the sender and the recipient can read a message (server/directMessages.ts).
+export const directMessages = pgTable("direct_messages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  senderId: varchar("sender_id").references(() => users.id).notNull(),
+  recipientId: varchar("recipient_id").references(() => users.id).notNull(),
+  body: text("body").notNull(),
+  readAt: timestamp("read_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("direct_messages_recipient_idx").on(table.recipientId, table.readAt),
+  index("direct_messages_pair_idx").on(table.senderId, table.recipientId, table.createdAt),
+]);
+
+export type DirectMessage = typeof directMessages.$inferSelect;
+
 export type UserFollow = typeof userFollows.$inferSelect;
 export type InsertUserFollow = typeof userFollows.$inferInsert;
 

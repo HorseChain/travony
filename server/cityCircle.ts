@@ -14,11 +14,13 @@
 import { Router } from "express";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { db } from "./db";
-import { cities, hubs, ridePosts, rides, users } from "@shared/schema";
+import { cities, hubs, ridePosts, rides, seatStreams, users } from "@shared/schema";
 import { storage } from "./storage";
 import { bumpWindow, callerIp } from "./scheduledArrivals";
 import { getAgoraViewerCount } from "./agoraStreaming";
 import * as brain from "./bookingBrain";
+import { serverFeatureEnabled } from "./featureFlags";
+import { listThreads } from "./directMessages";
 
 export const cityCircleRouter = Router();
 
@@ -159,6 +161,93 @@ export function pickPlaces(places: CityFacts["places"], lat: number, lng: number
   }));
 }
 
+export interface ExploreCard {
+  id: string;
+  kind: "seat" | "live" | "messages" | "place";
+  icon: string;
+  title: string;
+  sub: string;
+  badge?: number;
+  /** Sent to the chat when the card is tapped, so typing, tapping and speaking all do the same thing. */
+  message?: string;
+  /** Opens a screen instead of sending a message. */
+  action?: "live";
+  demo?: boolean;
+}
+
+const firstName = (n: string | null | undefined) => (n || "").trim().split(/\s+/)[0] || "Someone";
+
+/** Open seats in moving shared cars near this point, grouped by where they are heading. */
+export function seatCardsFrom(
+  rows: { destName: string | null; availableSeats: number; lat: number; lng: number; isSimulated: boolean }[],
+  lat: number, lng: number, max = 2, radiusKm = 20,
+): ExploreCard[] {
+  // One card per destination, describing the nearest car heading there (not a sum over every car).
+  const groups = new Map<string, { dest: string; seats: number; km: number; cars: number; demo: boolean }>();
+  for (const r of rows) {
+    if (!r.destName || r.availableSeats <= 0) continue;
+    const km = haversineKm(lat, lng, r.lat, r.lng);
+    if (km > radiusKm) continue;
+    const g = groups.get(r.destName);
+    if (!g) { groups.set(r.destName, { dest: r.destName, seats: r.availableSeats, km, cars: 1, demo: r.isSimulated }); continue; }
+    g.cars += 1;
+    g.demo = g.demo && r.isSimulated;
+    if (km < g.km) { g.km = km; g.seats = r.availableSeats; }
+  }
+  return [...groups.values()]
+    .sort((a, b) => Number(a.demo) - Number(b.demo) || a.km - b.km)
+    .slice(0, max)
+    .map((g) => ({
+      id: `seat:${g.dest}`,
+      kind: "seat" as const,
+      icon: "car-outline",
+      title: `${plural(g.seats, "seat", "seats")} to ${g.dest}`,
+      sub: `${g.demo ? "Demo car" : "Shared car"} · ${Math.max(0.1, Math.round(g.km * 10) / 10)} km away${g.cars > 1 ? ` · ${g.cars} cars going` : ""} · the cost is split`,
+      message: `Find me a seat on a moving vehicle to ${g.dest}`,
+      demo: g.demo,
+    }));
+}
+
+async function exploreCards(userId: string | null, lat: number, lng: number, facts: CityFacts | null, places: ReturnType<typeof pickPlaces>): Promise<ExploreCard[]> {
+  const cards: ExploreCard[] = [];
+
+  if (userId) {
+    try {
+      const { threads, unread } = await listThreads(userId);
+      const top = threads.find((t) => t.unread > 0);
+      const follower = threads.find((t) => t.newFollower);
+      if (top) {
+        cards.push({ id: "messages", kind: "messages", icon: "chatbubble-ellipses-outline", title: `${plural(unread, "new message", "new messages")}`, sub: `From ${firstName(top.name)}${unread > 1 ? " and others" : ""}`, badge: unread, message: "Show my messages" });
+      } else if (follower) {
+        cards.push({ id: "messages", kind: "messages", icon: "person-add-outline", title: `${firstName(follower.name)} followed you`, sub: "Say hi", message: "Show my messages" });
+      }
+    } catch (e: any) { console.error("[city-circle] messages card failed:", e?.message || e); }
+  }
+
+  const seats: ExploreCard[] = [];
+  if (serverFeatureEnabled("seatSlicing")) {
+    try {
+      const rows = await db.select({ destName: seatStreams.destName, availableSeats: seatStreams.availableSeats, lat: seatStreams.currentLat, lng: seatStreams.currentLng, isSimulated: seatStreams.isSimulated })
+        .from(seatStreams).where(and(eq(seatStreams.status, "STREAMING"), gt(seatStreams.availableSeats, 0))).limit(400);
+      seats.push(...seatCardsFrom(rows.map((r) => ({ ...r, lat: parseFloat(String(r.lat)), lng: parseFloat(String(r.lng)) })), lat, lng));
+    } catch (e: any) { console.error("[city-circle] seat cards failed:", e?.message || e); }
+  }
+
+  if (seats[0]) cards.push(seats[0]);
+  const live = facts?.live ?? [];
+  if (live.length > 0) {
+    const l = live[0];
+    cards.push({ id: `live:${l.postId}`, kind: "live", icon: "radio-outline", title: `${firstName(l.name)} is live`, sub: `${l.viewers ? `${l.viewers} watching` : "Watch now"}${live.length > 1 ? ` · ${live.length - 1} more live` : ""}`, action: "live" });
+  }
+
+  const placeCards: ExploreCard[] = places.slice(0, 2).map((p) => ({ id: `place:${p.id}`, kind: "place" as const, icon: "location-outline", title: `Go to ${p.name}`, sub: `${p.typeLabel} · ${p.distanceKm} km`, message: p.message }));
+  // Four cards at most, mixed: messages first, then a seat, who is live, a place, then more of each.
+  if (placeCards[0]) cards.push(placeCards[0]);
+  if (seats[1]) cards.push(seats[1]);
+  if (placeCards[1]) cards.push(placeCards[1]);
+  return cards.slice(0, 4);
+}
+
 async function viewerId(req: any): Promise<string | null> {
   const h = req.headers.authorization;
   if (typeof h === "string" && h.startsWith("Bearer ")) {
@@ -168,6 +257,8 @@ async function viewerId(req: any): Promise<string | null> {
   const pid = String(req.query.pid || "");
   return /^[A-Za-z0-9-]{8,40}$/.test(pid) ? `g:${pid}` : null;
 }
+
+const userIdOf = (vid: string | null) => (vid && vid.startsWith("u:") ? vid.slice(2) : null);
 
 cityCircleRouter.get("/api/city/circle", async (req, res) => {
   if (!bumpWindow(`city-circle:${callerIp(req)}`, 40, 60_000)) {
@@ -183,7 +274,8 @@ cityCircleRouter.get("/api/city/circle", async (req, res) => {
     const city = pickCity(lat, lng, await loadCities());
     if (!city) {
       const place = await brain.reverseGeocodePoint(lat, lng).catch(() => null);
-      return res.json({ city: null, place, message: "Travony has not opened a city circle where you are yet. You are early.", generatedAt: new Date().toISOString() });
+      const early = await exploreCards(userIdOf(await viewerId(req)), lat, lng, null, []);
+      return res.json({ city: null, place, cards: early, message: "Travony has not opened a city circle where you are yet. You are early.", generatedAt: new Date().toISOString() });
     }
     const vid = await viewerId(req);
     const [facts, driversNear] = await Promise.all([
@@ -191,6 +283,8 @@ cityCircleRouter.get("/api/city/circle", async (req, res) => {
       storage.getAvailableDriversCount(lat, lng, 25).catch(() => 0),
     ]);
     const hereNow = vid ? touchPresence(city.slug, vid) : (presence.get(city.slug)?.size ?? 0);
+    const places = pickPlaces(facts.places, lat, lng);
+    const cards = await exploreCards(userIdOf(vid), lat, lng, facts, places);
     const open = OPEN_STATUSES.has(String(city.launchStatus));
     res.json({
       city: { name: city.name, slug: city.slug, status: open ? "open" : "opening" },
@@ -201,7 +295,8 @@ cityCircleRouter.get("/api/city/circle", async (req, res) => {
         riders24h: facts.riders24h,
         summary: circleSummary({ hereNow, driversNear, liveCount: facts.live.length, riders24h: facts.riders24h }),
       },
-      places: pickPlaces(facts.places, lat, lng),
+      places,
+      cards,
       note: open ? null : `Travony is still opening in ${city.name}, so rides may take longer to find a driver.`,
       generatedAt: new Date().toISOString(),
     });

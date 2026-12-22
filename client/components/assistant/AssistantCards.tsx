@@ -13,6 +13,7 @@ import { CW1Button, CW1ActionStack, CW1DisclosureLink, CW1Pill } from "@/compone
 import { FEATURES } from "@/constants/features";
 import { useSavedCard, type SavedCardInfo } from "@/hooks/useSavedCard";
 import { SeatRelayCard, SeatTripCard, type SeatRelayCardData, type SeatTripCardData } from "@/components/assistant/SeatCards";
+import { MessagesCard, type MessagesCardData } from "@/components/assistant/MessagesCard";
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
 
 // ============================================================================
@@ -59,6 +60,7 @@ export type AssistantCardData =
   | { type: "live_ride"; rideId: string; status?: string }
   | SeatRelayCardData
   | SeatTripCardData
+  | MessagesCardData
   | { type: "wallet"; balance: string; currency: string; transactions: Array<{ id: string; type: string; amount: string; currency: string; description: string; status: string; createdAt: string }>; savedCard?: SavedCardInfo | null; cardAvailable?: boolean }
   | { type: "rides"; rides: Array<{ id: string; pickupAddress: string; dropoffAddress: string; fare: string; currency: string; status: string; createdAt: string; hasBlockchainProof: boolean }> }
   | { type: "coffee"; items: Array<{ id: string; name: string; basePrice: number; currency: string; description: string; category: string }>; orderId?: string; status?: string }
@@ -1249,6 +1251,8 @@ export function AssistantCard({
       return <TrendingCard card={card} />;
     case "live":
       return <LiveStreamsCard card={card} />;
+    case "messages":
+      return <MessagesCard card={card} />;
     default:
       return null;
   }

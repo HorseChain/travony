@@ -92,6 +92,7 @@ const INTENT_HELP: Record<string, string> = {
   active_ride: "asks where their current ride or driver is",
   open_map: "wants to choose a place on the map",
   live_now: "wants to see or watch who is live right now",
+  messages: "asks about their messages, inbox or new followers, or wants to message someone they follow. Put the person's first name in \"destination\" if they named one",
   go_live: "wants to start their own live broadcast",
   rewards: "asks about coins, daily check-in, missions or diamonds",
   open_settings: "wants their profile, account, privacy or settings",

@@ -1,3 +1,4 @@
+import { notifyNewFollower } from "./directMessages";
 import { Router } from "express";
 import { storage } from "./storage";
 import { db } from "./db";
@@ -346,10 +347,13 @@ socialRouter.post("/api/social/follow/:userId", async (req, res) => {
     const target = await storage.getUser(targetId);
     if (!target) return res.status(404).json({ error: "User not found" });
 
-    await db
+    const inserted = await db
       .insert(userFollows)
       .values({ followerId: user.id, followingId: targetId })
-      .onConflictDoNothing();
+      .onConflictDoNothing()
+      .returning({ id: userFollows.id });
+    // Only a genuinely new follow pings the person (and puts the follower in their inbox).
+    if (inserted.length > 0) notifyNewFollower(user.id, targetId, (user as any).name || "Someone");
     res.json({ following: true });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
